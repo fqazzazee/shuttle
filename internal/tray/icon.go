@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Internal-Use-1.0.0
 
-// Package tray is shuttle's icon in Windows' notification area: what the
-// GNOME extension is on Linux. It shows the daemon's state, and from its menu
-// syncs, pauses and resumes, and opens the TUI, talking to the daemon over
-// its pipe as the CLI does.
+// Package tray is shuttle's icon in Windows' notification area, and in a
+// Linux panel's tray through StatusNotifierItem (KDE Plasma's, among
+// others): what the GNOME extension is on GNOME. It shows the daemon's
+// state, and from its menu syncs, pauses and resumes, and opens the TUI,
+// talking to the daemon as the CLI does: over its pipe, or D-Bus.
 //
 // This package is desktop-specific; the sync core must not import it.
 package tray
