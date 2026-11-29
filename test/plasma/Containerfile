@@ -1,0 +1,10 @@
+# KDE Plasma 6 with nothing to show it on: KWin's virtual output, kded6 (the
+# StatusNotifierWatcher) and plasmashell (the panel's tray), where shuttle's
+# tray icon is tested against Plasma's own (test/plasma/run.sh). Rootless
+# podman will not run a binary with file capabilities, and KWin needs none
+# here: cap_sys_nice comes off.
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf -y install --setopt=install_weak_deps=False plasma-workspace kwin-wayland kf6-kded \
+      breeze-icon-theme mesa-dri-drivers dbus-daemon glib2 procps-ng libcap \
+ && dnf clean all \
+ && setcap -r /usr/bin/kwin_wayland

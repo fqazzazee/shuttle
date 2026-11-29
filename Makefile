@@ -27,7 +27,7 @@ GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v
 # Keep in step with the release workflow. Not newer: from v2.18 it needs Go 1.27.
 GORELEASER    ?= go run github.com/goreleaser/goreleaser/v2@v2.17.1
 
-.PHONY: build test lint fmt-check install uninstall smoke unit-check clean aar apk apk-cert android-notices test-android test-android-device test-android-flow samba-up samba-down test-integration test-nfs test-keyring test-systemd test-tui screenshots test-extension lint-extension install-extension uninstall-extension package-files packages test-packages
+.PHONY: build test lint fmt-check install uninstall smoke unit-check clean aar apk apk-cert android-notices test-android test-android-device test-android-flow samba-up samba-down test-integration test-nfs test-keyring test-systemd test-tui screenshots test-extension test-plasma lint-extension install-extension uninstall-extension package-files packages test-packages
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/$(BINARY) ./cmd/shuttle
@@ -307,6 +307,13 @@ node_modules: package.json package-lock.json
 test-extension:
 	gjs -m extension/test/run.js
 	test/extension/run.sh
+
+# The tray icon in a headless KDE Plasma 6, in a throwaway container: it
+# registers with Plasma's own tray and follows a running daemon. The image is
+# about 1.7 GB, built on first use; a run then takes seconds. Local only, as
+# test-extension is.
+test-plasma:
+	PODMAN="$(PODMAN)" test/plasma/run.sh
 
 PODMAN ?= podman
 
