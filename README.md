@@ -360,11 +360,12 @@ out again.
 
 ### KDE Plasma and other desktops
 
-**In the next release, not in v0.4.0;** from source now. Outside GNOME, shuttle shows an icon in the panel's tray: KDE Plasma's, and any other that
-shows StatusNotifierItem icons (XFCE, Cinnamon, Budgie, waybar). Its badge says whether
-shuttle is syncing, paused or needs you, and is greyed when the service is not running. Its
-tooltip says the rest. Its menu syncs every shuttle now, pauses and resumes them all, starts
-the service, or opens the terminal interface, as a left click does.
+**In the next release, not in v0.4.0;** from source now. Outside GNOME, shuttle shows an icon
+in the panel's tray: KDE Plasma's, and any other that shows StatusNotifierItem icons (XFCE,
+Cinnamon, Budgie, waybar). Its badge says whether shuttle is syncing, paused or needs you, and
+is greyed when the service is not running. Its tooltip says the rest. Its menu syncs every
+shuttle now, pauses and resumes them all, starts the service, or opens the terminal interface,
+as a left click does.
 
 The RPM and DEB start it at login for every user (`/etc/xdg/autostart`); `make install`
 starts it for you alone (`~/.config/autostart`). GNOME skips it, as the extension is the icon
