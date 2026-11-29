@@ -7,6 +7,15 @@ USERUNITDIR ?= $(PREFIX)/share/systemd/user
 APPDIR      ?= $(PREFIX)/share/applications
 ICONDIR     ?= $(PREFIX)/share/icons/hicolor
 DESKTOP     := io.github.fqazzazee.Shuttle.desktop
+# The tray icon's autostart entry: GNOME skips it, the extension is its icon.
+# Yours alone for the default user install, else under PREFIX (as `make
+# unit-check` installs, never into your own config).
+TRAY        := io.github.fqazzazee.Shuttle.Tray.desktop
+ifeq ($(PREFIX),$(HOME)/.local)
+AUTOSTARTDIR ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/autostart
+else
+AUTOSTARTDIR ?= $(PREFIX)/etc/xdg/autostart
+endif
 # The app icon, and its symbolic form: the extension's own, one file.
 APPICON     := packaging/icons/io.github.fqazzazee.Shuttle.svg
 SYMICON     := extension/icons/shuttle-symbolic.svg
@@ -41,6 +50,8 @@ install: build
 	sed 's|@BINDIR@|$(BINDIR)|g' packaging/systemd/shuttle.service.in > $(DESTDIR)$(USERUNITDIR)/shuttle.service
 	install -d $(DESTDIR)$(APPDIR)
 	sed 's|@BINDIR@|$(BINDIR)|g' packaging/desktop/$(DESKTOP).in > $(DESTDIR)$(APPDIR)/$(DESKTOP)
+	install -d $(DESTDIR)$(AUTOSTARTDIR)
+	sed 's|@BINDIR@|$(BINDIR)|g' packaging/desktop/$(TRAY).in > $(DESTDIR)$(AUTOSTARTDIR)/$(TRAY)
 	install -Dm644 $(APPICON) $(DESTDIR)$(ICONDIR)/scalable/apps/io.github.fqazzazee.Shuttle.svg
 	install -Dm644 $(SYMICON) $(DESTDIR)$(ICONDIR)/symbolic/apps/io.github.fqazzazee.Shuttle-symbolic.svg
 	@echo "Installed. To run it with your desktop session:"
@@ -49,6 +60,7 @@ install: build
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(BINARY) $(DESTDIR)$(USERUNITDIR)/shuttle.service $(DESTDIR)$(APPDIR)/$(DESKTOP) \
+		$(DESTDIR)$(AUTOSTARTDIR)/$(TRAY) \
 		$(DESTDIR)$(ICONDIR)/scalable/apps/io.github.fqazzazee.Shuttle.svg \
 		$(DESTDIR)$(ICONDIR)/symbolic/apps/io.github.fqazzazee.Shuttle-symbolic.svg
 
@@ -61,7 +73,9 @@ unit-check:
 	out=$$(systemd-analyze --user verify "$$tmp/share/systemd/user/shuttle.service" 2>&1) ; \
 	if [ -n "$$out" ]; then echo "$$out"; exit 1; fi; echo "shuttle.service: ok" && \
 	out=$$(desktop-file-validate "$$tmp/share/applications/$(DESKTOP)" 2>&1) ; \
-	if [ -n "$$out" ]; then echo "$$out"; exit 1; fi; echo "$(DESKTOP): ok"
+	if [ -n "$$out" ]; then echo "$$out"; exit 1; fi; echo "$(DESKTOP): ok" && \
+	out=$$(desktop-file-validate "$$tmp/etc/xdg/autostart/$(TRAY)" 2>&1) ; \
+	if [ -n "$$out" ]; then echo "$$out"; exit 1; fi; echo "$(TRAY): ok"
 
 # Runs the installed copy from outside the source tree, so a binary that only
 # works from a checkout fails here.
@@ -89,6 +103,7 @@ package-files:
 	mkdir -p $(PKGDIR)
 	sed 's|@BINDIR@|/usr/bin|g' packaging/systemd/shuttle.service.in > $(PKGDIR)/shuttle.service
 	sed 's|@BINDIR@|/usr/bin|g' packaging/desktop/$(DESKTOP).in > $(PKGDIR)/$(DESKTOP)
+	sed 's|@BINDIR@|/usr/bin|g' packaging/desktop/$(TRAY).in > $(PKGDIR)/$(TRAY)
 	cp -r extension $(PKGDIR)/extension
 	rm -rf $(PKGDIR)/extension/test
 	packaging/notices.sh > $(PKGDIR)/THIRD_PARTY_NOTICES

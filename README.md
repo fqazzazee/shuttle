@@ -63,7 +63,7 @@ and on Windows 11; see [Windows](#windows).
 
 - Cloud storage (S3, Google Drive, OneDrive, ...): use rclone
 - Peer-to-peer sync between machines without a share in between: use Syncthing
-- GNOME versions before 50, or other desktops' panels (the TUI and service work anywhere)
+- GNOME versions before 50 (the TUI, the service and the tray icon work anywhere)
 
 ## Install
 
@@ -357,6 +357,19 @@ make install-extension   # into ~/.local/share/gnome-shell/extensions
 Then log out and back in (on Wayland, GNOME Shell finds new extensions at login), and run
 `gnome-extensions enable shuttle@fqazzazee.github.io`. `make uninstall-extension` takes it
 out again.
+
+### KDE Plasma and other desktops
+
+Outside GNOME, shuttle shows an icon in the panel's tray: KDE Plasma's, and any other that
+shows StatusNotifierItem icons (XFCE, Cinnamon, Budgie, waybar). Its badge says whether
+shuttle is syncing, paused or needs you, and is greyed when the service is not running. Its
+tooltip says the rest. Its menu syncs every shuttle now, pauses and resumes them all, starts
+the service, or opens the terminal interface, as a left click does.
+
+The RPM and DEB start it at login for every user (`/etc/xdg/autostart`); `make install`
+starts it for you alone (`~/.config/autostart`). GNOME skips it, as the extension is the icon
+there. Run `shuttle tray` to show it now; to keep it from starting, turn it off in your
+desktop's autostart settings.
 
 ## Use
 
