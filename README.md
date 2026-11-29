@@ -360,7 +360,7 @@ out again.
 
 ### KDE Plasma and other desktops
 
-Outside GNOME, shuttle shows an icon in the panel's tray: KDE Plasma's, and any other that
+**In the next release, not in v0.4.0;** from source now. Outside GNOME, shuttle shows an icon in the panel's tray: KDE Plasma's, and any other that
 shows StatusNotifierItem icons (XFCE, Cinnamon, Budgie, waybar). Its badge says whether
 shuttle is syncing, paused or needs you, and is greyed when the service is not running. Its
 tooltip says the rest. Its menu syncs every shuttle now, pauses and resumes them all, starts
