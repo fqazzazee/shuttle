@@ -34,6 +34,9 @@ func Run(ctx context.Context, a Actions, log *slog.Logger) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	notes(ctx, a, log)
+	// Before Run: on Linux the title is the item's Id, which Plasma keeps the
+	// user's "always shown" or "hidden" by; without one it is the pid's.
+	systray.SetTitle("Shuttle")
 	systray.Run(func() { go loop(ctx, a, log) }, cancel)
 }
 
