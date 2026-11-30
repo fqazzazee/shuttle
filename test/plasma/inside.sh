@@ -8,8 +8,9 @@ shuttle=/opt/shuttle/shuttle
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run
 export XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=$HOME/.local/state
 export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true QT_QPA_PLATFORM=wayland
-# The plasmoid says what it shows at debug level: quiet in a user's session.
-export QT_LOGGING_RULES="qml.debug=true;js.debug=true"
+# The plasmoid says what it shows in its own category, off in a user's
+# session: turned on here.
+export QT_LOGGING_RULES="io.github.fqazzazee.shuttle.debug=true"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/shuttle" "$HOME/docs" /tmp/share
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 
