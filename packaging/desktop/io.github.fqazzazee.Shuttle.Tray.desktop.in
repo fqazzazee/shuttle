@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Shuttle tray icon
+Comment=Shows shuttle's state in the panel's tray
+Exec=@BINDIR@/shuttle tray
+Icon=io.github.fqazzazee.Shuttle
+Terminal=false
+NoDisplay=true
+NotShowIn=GNOME;

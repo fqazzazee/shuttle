@@ -75,12 +75,16 @@ nfpms:
     bindir: /usr/bin
     # What `make install` and `make install-extension` put in place. The service
     # is a user unit, enabled by each user (the README says how); the extension
-    # is there for each user to enable.
+    # is there for each user to enable. The tray icon starts at login outside
+    # GNOME; a config file, so a user's or admin's edit to it is kept.
     contents:
       - src: build/package/shuttle.service
         dst: /usr/lib/systemd/user/shuttle.service
       - src: build/package/io.github.fqazzazee.Shuttle.desktop
         dst: /usr/share/applications/io.github.fqazzazee.Shuttle.desktop
+      - src: build/package/io.github.fqazzazee.Shuttle.Tray.desktop
+        dst: /etc/xdg/autostart/io.github.fqazzazee.Shuttle.Tray.desktop
+        type: config|noreplace
       - src: packaging/icons/io.github.fqazzazee.Shuttle.svg
         dst: /usr/share/icons/hicolor/scalable/apps/io.github.fqazzazee.Shuttle.svg
       - src: extension/icons/shuttle-symbolic.svg
