@@ -27,7 +27,7 @@ GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v
 # Keep in step with the release workflow. Not newer: from v2.18 it needs Go 1.27.
 GORELEASER    ?= go run github.com/goreleaser/goreleaser/v2@v2.17.1
 
-.PHONY: build test lint fmt-check install uninstall smoke unit-check clean aar apk apk-cert android-notices test-android test-android-device test-android-flow samba-up samba-down test-integration test-nfs test-keyring test-systemd test-tui screenshots test-extension test-plasma lint-extension install-extension uninstall-extension package-files packages test-packages
+.PHONY: build test lint fmt-check install uninstall smoke unit-check clean aar apk apk-cert android-notices test-android test-android-device test-android-flow samba-up samba-down test-integration test-nfs test-keyring test-systemd test-tui screenshots test-extension test-plasma lint-extension install-extension uninstall-extension plasmoid install-plasmoid uninstall-plasmoid package-files packages test-packages
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/$(BINARY) ./cmd/shuttle
@@ -294,7 +294,7 @@ uninstall-extension:
 # The GNOME extension's lint: eslint from package-lock.json, installed with
 # no package's install scripts run. Needs node 20.19+ and npm.
 lint-extension: node_modules
-	npx eslint extension/ test/extension/
+	npx eslint extension/ test/extension/ plasmoid/
 
 node_modules: package.json package-lock.json
 	npm ci --ignore-scripts --no-audit --no-fund
@@ -306,7 +306,36 @@ node_modules: package.json package-lock.json
 # dbus-run-session.
 test-extension:
 	gjs -m extension/test/run.js
+	gjs -m extension/test/run.js plasmoid/test
 	test/extension/run.sh
+
+# The KDE Plasma plasmoid, assembled in build/plasmoid: plasmoid/ with the
+# extension's lib/ beside its own code, as ES modules (QML imports those only
+# as .mjs), and the extension's icon. Installed for the user running make;
+# Plasma's system tray shows it by itself from the next login.
+PLASMOID_ID := io.github.fqazzazee.shuttle
+PLASMOIDDIR ?= $(HOME)/.local/share/plasma/plasmoids
+
+plasmoid:
+	rm -rf build/plasmoid
+	mkdir -p build
+	cp -r plasmoid build/plasmoid
+	rm -rf build/plasmoid/test
+	for f in extension/lib/*.js; do \
+		sed "s|from '\./\([a-z]*\)\.js'|from './\1.mjs'|" "$$f" > build/plasmoid/contents/code/$$(basename "$$f" .js).mjs; \
+	done
+	install -Dm644 $(SYMICON) build/plasmoid/contents/icons/shuttle-symbolic.svg
+
+install-plasmoid: plasmoid
+	@test -n "$(PLASMOIDDIR)" || { echo "PLASMOIDDIR is empty"; exit 1; }
+	rm -rf "$(DESTDIR)$(PLASMOIDDIR)/$(PLASMOID_ID)"
+	install -d "$(DESTDIR)$(PLASMOIDDIR)"
+	cp -r build/plasmoid "$(DESTDIR)$(PLASMOIDDIR)/$(PLASMOID_ID)"
+	@echo "Installed. Plasma's system tray shows it from your next login."
+
+uninstall-plasmoid:
+	@test -n "$(PLASMOIDDIR)" || { echo "PLASMOIDDIR is empty"; exit 1; }
+	rm -rf "$(DESTDIR)$(PLASMOIDDIR)/$(PLASMOID_ID)"
 
 # The tray icon in a headless KDE Plasma 6, in a throwaway container: it
 # registers with Plasma's own tray and follows a running daemon. The image is

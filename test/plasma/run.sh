@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Internal-Use-1.0.0
 #
-# shuttle's tray icon in a headless KDE Plasma 6, in a throwaway container:
-# it registers with Plasma's own tray and follows a running daemon. Nothing of
+# shuttle's tray icon and plasmoid in a headless KDE Plasma 6, in a throwaway
+# container: each shows in Plasma's own tray and follows a running daemon. Nothing of
 # the host's session, bus or config is used. No screenshot: KWin 6.8 crashes
 # taking one with its virtual output.
 set -euo pipefail
@@ -14,7 +14,8 @@ root=$(cd "$here/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/out"
-(cd "$root" && CGO_ENABLED=0 go build -trimpath -o "$tmp/bin/shuttle" ./cmd/shuttle)
+(cd "$root" && CGO_ENABLED=0 go build -trimpath -o "$tmp/bin/shuttle" ./cmd/shuttle && make -s plasmoid)
+cp -r "$root/build/plasmoid" "$tmp/bin/plasmoid"
 cp "$here/inside.sh" "$tmp/bin/"
 chmod -R a+rX "$tmp"
 
