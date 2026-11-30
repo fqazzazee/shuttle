@@ -40,11 +40,20 @@ kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket waylan
 until_ "KWin did not start" test -S "$XDG_RUNTIME_DIR/wayland-shuttle"
 export WAYLAND_DISPLAY=wayland-shuttle
 kded6 >/out/kded.log 2>&1 &
-plasmashell >/out/plasmashell.log 2>&1 &
+# Without the activity manager plasmashell runs but loads no panel: the
+# tray applet would never be there to show the icon.
+/usr/libexec/kactivitymanagerd >/out/kamd.log 2>&1 &
+until_ "the activity manager did not start" \
+	gdbus introspect --session --dest org.kde.ActivityManager --object-path /ActivityManager
+# Qt logs to the journal when it can; there is none here.
+QT_FORCE_STDERR_LOGGING=1 plasmashell >/out/plasmashell.log 2>&1 &
+until_ "plasmashell loaded no panel with the system tray in it" sh -c "gdbus call --session --dest org.kde.plasmashell \
+	--object-path /PlasmaShell --method org.kde.PlasmaShell.evaluateScript \
+	'print(panels().some(p => p.widgets().some(w => w.type == \"org.kde.plasma.systemtray\")))' | grep -q true"
 until_ "plasmashell's tray never registered with the watcher" \
 	sh -c "gdbus call --session --dest org.kde.StatusNotifierWatcher --object-path /StatusNotifierWatcher \
 		--method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher IsStatusNotifierHostRegistered | grep -q true"
-echo "plasmashell $(plasmashell --version 2>/dev/null | awk '{print $2}'), its tray up"
+echo "plasmashell $(plasmashell --version 2>/dev/null | awk '{print $2}'), its panel and tray up"
 
 step "no daemon: the icon, greyed, in Plasma's tray"
 "$shuttle" tray >/out/tray.log 2>&1 &
