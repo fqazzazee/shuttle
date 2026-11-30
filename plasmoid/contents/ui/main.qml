@@ -95,9 +95,24 @@ PlasmoidItem {
         launcher.connectSource(Daemon.OPEN);
     }
 
-    // For test/plasma; quiet unless debug logging is on.
-    onShownChanged: console.debug("shuttle plasmoid:", shown)
-    onRowsChanged: console.debug("shuttle plasmoid rows:", names.map(n => `${n}=${rows[n]?.state}`).join(","))
+    // What it shows, said for test/plasma in a category of its own that is
+    // off unless turned on (QT_LOGGING_RULES): plain debug output reaches the
+    // journal where a distribution leaves it on. The rows only when they
+    // change, not at every ask.
+    LoggingCategory {
+        id: says
+        name: "io.github.fqazzazee.shuttle"
+        defaultLogLevel: LoggingCategory.Warning
+    }
+    property string saidRows: ""
+    onShownChanged: console.debug(says, "shuttle plasmoid:", shown)
+    onRowsChanged: {
+        const now = names.map(n => `${n}=${rows[n]?.state}`).join(",");
+        if (now !== saidRows) {
+            saidRows = now;
+            console.debug(says, "shuttle plasmoid rows:", now);
+        }
+    }
 
     P5Support.DataSource {
         id: launcher
