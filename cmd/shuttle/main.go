@@ -119,7 +119,8 @@ Commands:
   disable <name>    Turn a shuttle off (saved in the config file)
   activity [<name>] Show what a shuttle, or every shuttle, did lately
   daemon            Run the background service (normally started by systemd)
-  tray              Show shuttle's icon in the notification area (Windows)
+  tray              Show shuttle's icon in the notification area (Windows) or
+                    the panel's tray (KDE Plasma and other Linux desktops)
   autostart on|off|status
                     Start the daemon and its icon, now and when you sign
                     in (Windows), or say how
