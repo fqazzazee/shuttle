@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import {INTERFACE, PATH, SERVICE, unwrap} from '../contents/code/daemon.mjs';
+import {APP, INTERFACE, OPEN, PATH, SERVICE, unwrap} from '../contents/code/daemon.mjs';
 import {equal, ok, readRepoFile, test} from '../../extension/test/t.js';
 
 // The names the plasmoid calls are the daemon's: this reads them from it.
@@ -23,4 +23,13 @@ test('a reply comes out as recursiveUnpack gives it', () => {
 test('plain values pass through', () => {
     for (const v of ['x', 0, true, null, undefined])
         equal(unwrap(v), v);
+});
+
+// Open shuttle launches the desktop file the packages and `make install`
+// put in place, by its name there.
+test('Open shuttle launches the installed desktop file', () => {
+    const make = readRepoFile('Makefile');
+    ok(make.includes(`DESKTOP     := ${APP}.desktop`), `the Makefile installs no ${APP}.desktop`);
+    readRepoFile(`packaging/desktop/${APP}.desktop.in`);
+    equal(OPEN, `kstart --application ${APP}`);
 });

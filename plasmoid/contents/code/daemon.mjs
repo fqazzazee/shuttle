@@ -8,6 +8,16 @@ export const SERVICE = 'io.github.fqazzazee.Shuttle';
 export const PATH = '/io/github/fqazzazee/Shuttle';
 export const INTERFACE = 'io.github.fqazzazee.Shuttle1';
 
+// APP is the desktop file `make install` and the packages put in place,
+// which runs `shuttle` in a terminal (packaging/desktop): Open shuttle
+// launches it, as the extension does. OPEN is how, on Plasma: kstart
+// (kde-cli-tools) launches it through KIO, which honours its Terminal=true.
+export const APP = 'io.github.fqazzazee.Shuttle';
+export const OPEN = `kstart --application ${APP}`;
+
+// NO_SHUTTLES is said when the daemon runs with none: the extension's words.
+export const NO_SHUTTLES = 'No shuttles yet: run shuttle in a terminal to add one';
+
 // EVERY is how often the plasmoid asks the daemon how it is, in ms. It asks
 // rather than listens: Plasma 6.3, Debian stable's, cannot watch D-Bus
 // signals from QML.
