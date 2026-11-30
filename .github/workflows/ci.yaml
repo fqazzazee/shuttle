@@ -186,6 +186,7 @@ jobs:
       - name: install gjs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gjs gir1.2-glib-2.0
       - run: gjs -m extension/test/run.js
+      - run: gjs -m extension/test/run.js plasmoid/test
 
   # Phase 5's exit condition, against the Linux kernel server: shuttle's own
   # NFSv3 client straight to it, then, with NFSv3 turned off, the engine

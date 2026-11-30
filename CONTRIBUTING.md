@@ -26,8 +26,10 @@ report it.
 - Run `make lint` and `make test` before pushing. For the GNOME extension (`extension/`),
   also `make lint-extension` (needs node and npm) and `make test-extension` (needs GNOME
   Shell 50 and gjs; it runs a headless shell on a private session bus, never yours).
-  For the tray icon (`internal/tray/`, `cmd/shuttle/tray_*.go`), also `make test-plasma`
-  (needs podman; it runs a headless KDE Plasma in a throwaway container).
+  For the tray icon (`internal/tray/`, `cmd/shuttle/tray_*.go`) and the KDE Plasma plasmoid
+  (`plasmoid/`), also `make test-plasma` (needs podman; it runs a headless KDE Plasma in a
+  throwaway container); the plasmoid's unit tests run in `make test-extension` and its
+  JavaScript is linted by `make lint-extension`.
   For the Android app (`android/`, and the Go it binds in `mobile/`), also
   `make test-android` (needs the Android SDK in `ANDROID_HOME` with NDK 30.0.16248370, and
   a JDK 17 or newer with `javac` on `PATH`).

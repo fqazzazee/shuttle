@@ -8,6 +8,8 @@ shuttle=/opt/shuttle/shuttle
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run
 export XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=$HOME/.local/state
 export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true QT_QPA_PLATFORM=wayland
+# The plasmoid says what it shows at debug level: quiet in a user's session.
+export QT_LOGGING_RULES="qml.debug=true;js.debug=true"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/shuttle" "$HOME/docs" /tmp/share
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 
@@ -35,6 +37,17 @@ until_() {
 tip() { item ToolTip | grep -qF "'$1'"; }
 listed() { watcher RegisteredStatusNotifierItems | grep -qF "'$sender/StatusNotifierItem'"; }
 
+step "the plasmoid: lint, and installed before Plasma starts"
+# Warnings fail: an unknown property or import is only a warning to qmllint.
+/usr/lib64/qt6/bin/qmllint -I /usr/lib64/qt6/qml --max-warnings 0 /opt/shuttle/plasmoid/contents/ui/main.qml ||
+	fail "qmllint"
+kpackagetool6 -t Plasma/Applet -i /opt/shuttle/plasmoid >/out/kpackagetool.log 2>&1 || fail "kpackagetool6 did not install it"
+# shows <state>: wait until the plasmoid says it shows that state.
+shows() {
+	until_ "the plasmoid never showed $1: $(grep -o 'shuttle plasmoid: .*' /out/plasmashell.log | tail -1)" \
+		sh -c "grep -o 'shuttle plasmoid: .*' /out/plasmashell.log | tail -1 | grep -qx 'shuttle plasmoid: $1'"
+}
+
 step "Plasma: KWin, kded6 and plasmashell"
 kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket wayland-shuttle >/out/kwin.log 2>&1 &
 until_ "KWin did not start" test -S "$XDG_RUNTIME_DIR/wayland-shuttle"
@@ -55,7 +68,7 @@ until_ "plasmashell's tray never registered with the watcher" \
 		--method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher IsStatusNotifierHostRegistered | grep -q true"
 echo "plasmashell $(plasmashell --version 2>/dev/null | awk '{print $2}'), its panel and tray up"
 
-step "no daemon: the icon, greyed, in Plasma's tray"
+step "no daemon: the icon, greyed, and the plasmoid, in Plasma's tray"
 "$shuttle" tray >/out/tray.log 2>&1 &
 tray=$!
 until_ "shuttle tray never registered" sh -c "gdbus call --session --dest org.kde.StatusNotifierWatcher \
@@ -65,6 +78,8 @@ sender=$(watcher RegisteredStatusNotifierItems | grep -o "':[0-9.]*/StatusNotifi
 sender=${sender%/StatusNotifierItem}
 item Id | grep -qF "'Shuttle'" || fail "Id: $(item Id)"
 until_ "the tooltip never said no daemon: $(item ToolTip)" tip "shuttle: the daemon is not running"
+# In the tray by itself, nobody having added it: not running.
+shows not-running
 
 step "the daemon starts: up to date"
 cat >"$XDG_CONFIG_HOME/shuttle/config.toml" <<CFG
@@ -80,10 +95,12 @@ CFG
 "$shuttle" daemon >/out/daemon.log 2>&1 &
 daemon=$!
 until_ "the tooltip never said up to date: $(item ToolTip)" tip "shuttle: up to date"
+shows idle
 
 step "paused from the command line: paused"
 "$shuttle" pause >/dev/null
 until_ "the tooltip never said paused: $(item ToolTip)" tip "shuttle: paused"
+shows paused
 
 step "a second icon leaves the first"
 "$shuttle" tray 2>&1 | grep -q "the icon is shown already" || fail "a second icon did not leave"
@@ -98,4 +115,4 @@ until_ "the icon is still in the tray after it quit" sh -c "! gdbus call --sessi
 	org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems | grep -qF '$sender/'"
 kill "$daemon"
 echo
-echo "ok: shuttle's icon in Plasma's tray"
+echo "ok: shuttle's icon and plasmoid in Plasma's tray"

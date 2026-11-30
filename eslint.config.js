@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Lint for the GNOME extension (`make lint-extension`): correctness, and the
+// Lint for the GNOME extension and the plasmoid's JavaScript (`make lint-extension`): correctness, and the
 // few rules the code is already written to. Formatting rules have left
 // eslint's core; none are checked.
 
@@ -24,7 +24,7 @@ const gjs = {
 export default [
     js.configs.recommended,
     {
-        files: ['extension/**/*.js', 'test/extension/**/*.js'],
+        files: ['extension/**/*.js', 'test/extension/**/*.js', 'plasmoid/**/*.js', 'plasmoid/**/*.mjs'],
         languageOptions: {
             ecmaVersion: 2024,
             sourceType: 'module',
@@ -37,6 +37,17 @@ export default [
             'no-unused-vars': ['error', {argsIgnorePattern: '^_'}],
             'no-var': 'error',
             'prefer-const': 'error',
+        },
+    },
+    // The plasmoid's own code runs in QML's JavaScript engine too, which
+    // throws on what gjs takes: what has bitten is kept out here.
+    {
+        files: ['plasmoid/**/*.mjs'],
+        rules: {
+            'no-restricted-properties': ['error', {
+                object: 'Object', property: 'fromEntries',
+                message: 'QML\'s engine (Qt 6.11) throws "Type error" on it: build the object in a loop.',
+            }],
         },
     },
 ];

@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Id": "io.github.fqazzazee.shuttle",
+        "Name": "Shuttle",
+        "Description": "What shuttle is syncing, in the system tray",
+        "Icon": "io.github.fqazzazee.Shuttle",
+        "License": "GPL-2.0-or-later",
+        "Website": "https://github.com/fqazzazee/shuttle",
+        "EnabledByDefault": true
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "ApplicationStatus"
+}

@@ -14,10 +14,11 @@ someone else is not internal use, even for a sole proprietor. That includes
 consulting, freelancing, contracting, and managed or hosted services. For those
 uses, contact fadi.qazzazee@gmail.com for a commercial license.
 
-The GNOME Shell extension in extension/, and the files that lint and test it
+The GNOME Shell extension in extension/, the KDE Plasma plasmoid in plasmoid/
+(built from the extension's code), and the files that lint and test them
 (eslint.config.js, package.json and test/extension/), are not covered by this
 file. They are licensed under the GNU General Public License, version 2 or (at
-your option) any later version: see extension/LICENSE.
+your option) any later version: see extension/LICENSE and plasmoid/LICENSE.
 
 shuttle's binary includes a library licensed under the GNU Lesser General
 Public License, version 3: github.com/cloudsoda/sddl. Whichever license you hold,

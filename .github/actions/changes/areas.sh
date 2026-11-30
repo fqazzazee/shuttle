@@ -19,7 +19,7 @@ else
 		# Documentation and repository metadata: nothing to build or test.
 		*.md | LICENSE | extension/LICENSE | docs/* | .github/ISSUE_TEMPLATE/* | .github/CODEOWNERS | \
 			.github/FUNDING.yml | .github/dependabot.yml | .editorconfig | .gitignore | .pre-commit-config.yaml) ;;
-		extension/* | package.json | package-lock.json | eslint.config.js | test/extension/*) extension=true ;;
+		extension/* | plasmoid/* | package.json | package-lock.json | eslint.config.js | test/extension/*) extension=true ;;
 		# The APK's notices are built by these two as well.
 		packaging/notices.sh | packaging/android-notices.py) packaging=true android=true ;;
 		packaging/* | .goreleaser.yaml | test/packages/*) packaging=true ;;

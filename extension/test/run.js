@@ -6,21 +6,26 @@
 //
 // Each *.test.js beside this file registers tests with test(); a test
 // fails by throwing. The modules under test import nothing from the Shell.
+// Given folders instead, it runs the tests in those: the plasmoid's
+// (plasmoid/test) share these helpers.
 
 import Gio from 'gi://Gio';
 import System from 'system';
 
 import {tests} from './t.js';
 
-const here = Gio.File.new_for_uri(import.meta.url).get_parent();
-const files = [];
-const children = here.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
-for (let info; (info = children.next_file(null));) {
-    if (info.get_name().endsWith('.test.js'))
-        files.push(info.get_name());
+const dirs = ARGV.length ? ARGV.map(d => Gio.File.new_for_path(d))
+    : [Gio.File.new_for_uri(import.meta.url).get_parent()];
+for (const dir of dirs) {
+    const files = [];
+    const children = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+    for (let info; (info = children.next_file(null));) {
+        if (info.get_name().endsWith('.test.js'))
+            files.push(info.get_name());
+    }
+    for (const name of files.sort())
+        await import(dir.get_child(name).get_uri());
 }
-for (const name of files.sort())
-    await import(here.get_child(name).get_uri());
 
 let failed = 0;
 for (const {name, fn} of tests) {
