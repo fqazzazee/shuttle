@@ -42,10 +42,25 @@ step "the plasmoid: lint, and installed before Plasma starts"
 /usr/lib64/qt6/bin/qmllint -I /usr/lib64/qt6/qml --max-warnings 0 /opt/shuttle/plasmoid/contents/ui/main.qml ||
 	fail "qmllint"
 kpackagetool6 -t Plasma/Applet -i /opt/shuttle/plasmoid >/out/kpackagetool.log 2>&1 || fail "kpackagetool6 did not install it"
+# Open shuttle launches this desktop file: here, a stand-in that leaves a
+# mark. In place before kded6 starts, so KService knows it from the first.
+mkdir -p "$HOME/.local/share/applications"
+cat >"$HOME/.local/share/applications/io.github.fqazzazee.Shuttle.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Shuttle
+Exec=touch /tmp/opened
+Terminal=false
+DESKTOP
 # shows <state>: wait until the plasmoid says it shows that state.
 shows() {
 	until_ "the plasmoid never showed $1: $(grep -o 'shuttle plasmoid: .*' /out/plasmashell.log | tail -1)" \
 		sh -c "grep -o 'shuttle plasmoid: .*' /out/plasmashell.log | tail -1 | grep -qx 'shuttle plasmoid: $1'"
+}
+# lists <name=state,...>: wait until the plasmoid's popup lists those.
+lists() {
+	until_ "the plasmoid never listed $1: $(grep -o 'shuttle plasmoid rows: .*' /out/plasmashell.log | tail -1)" \
+		sh -c "grep -o 'shuttle plasmoid rows: .*' /out/plasmashell.log | tail -1 | grep -qx 'shuttle plasmoid rows: $1'"
 }
 
 step "Plasma: KWin, kded6 and plasmashell"
@@ -96,11 +111,18 @@ CFG
 daemon=$!
 until_ "the tooltip never said up to date: $(item ToolTip)" tip "shuttle: up to date"
 shows idle
+lists docs=idle
 
 step "paused from the command line: paused"
 "$shuttle" pause >/dev/null
 until_ "the tooltip never said paused: $(item ToolTip)" tip "shuttle: paused"
 shows paused
+lists docs=paused
+
+step "Open shuttle: what the plasmoid runs launches the app by its desktop file"
+# A click cannot be made here; plasmoid/test pins the command to this one.
+kstart --application io.github.fqazzazee.Shuttle >/out/kstart.log 2>&1 || fail "kstart: $(cat /out/kstart.log)"
+until_ "kstart did not launch the app" test -f /tmp/opened
 
 step "a second icon leaves the first"
 "$shuttle" tray 2>&1 | grep -q "the icon is shown already" || fail "a second icon did not leave"
