@@ -6,4 +6,4 @@ Exec=@BINDIR@/shuttle tray
 Icon=io.github.fqazzazee.Shuttle
 Terminal=false
 NoDisplay=true
-NotShowIn=GNOME;
+NotShowIn=GNOME;KDE;

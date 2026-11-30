@@ -75,8 +75,9 @@ nfpms:
     bindir: /usr/bin
     # What `make install` and `make install-extension` put in place. The service
     # is a user unit, enabled by each user (the README says how); the extension
-    # is there for each user to enable. The tray icon starts at login outside
-    # GNOME; a config file, so a user's or admin's edit to it is kept.
+    # is there for each user to enable; the plasmoid is in Plasma's tray by
+    # itself. The tray icon starts at login outside GNOME and Plasma; a config
+    # file, so a user's or admin's edit to it is kept.
     contents:
       - src: build/package/shuttle.service
         dst: /usr/lib/systemd/user/shuttle.service
@@ -92,6 +93,9 @@ nfpms:
       # tree: the folders inside it (lib/, icons/) stay folders.
       - src: build/package/extension
         dst: /usr/share/gnome-shell/extensions/shuttle@fqazzazee.github.io
+        type: tree
+      - src: build/package/plasmoid
+        dst: /usr/share/plasma/plasmoids/io.github.fqazzazee.shuttle
         type: tree
       - src: LICENSE
         dst: /usr/share/licenses/shuttle/LICENSE

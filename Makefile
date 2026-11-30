@@ -6,9 +6,12 @@ BINDIR  ?= $(PREFIX)/bin
 USERUNITDIR ?= $(PREFIX)/share/systemd/user
 APPDIR      ?= $(PREFIX)/share/applications
 ICONDIR     ?= $(PREFIX)/share/icons/hicolor
+# The KDE Plasma plasmoid: where Plasma's tray finds it for a user install;
+# packages put it under /usr.
+PLASMOIDDIR ?= $(PREFIX)/share/plasma/plasmoids
 DESKTOP     := io.github.fqazzazee.Shuttle.desktop
-# The tray icon's autostart entry: GNOME skips it, the extension is its icon.
-# Yours alone for the default user install, else under PREFIX (as `make
+# The tray icon's autostart entry: GNOME and Plasma skip it, where the
+# extension and the plasmoid are shuttle's icon. Yours alone for the default user install, else under PREFIX (as `make
 # unit-check` installs, never into your own config).
 TRAY        := io.github.fqazzazee.Shuttle.Tray.desktop
 ifeq ($(PREFIX),$(HOME)/.local)
@@ -43,8 +46,9 @@ fmt-check:
 	@unformatted=$$(gofmt -l .); \
 	if [ -n "$$unformatted" ]; then echo "not gofmt'd:"; echo "$$unformatted"; exit 1; fi
 
-# Installs; enabling and starting are left to the user (the message says how).
-install: build
+# Installs, the plasmoid included; enabling and starting are left to the user
+# (the message says how).
+install: build install-plasmoid
 	install -Dm755 bin/$(BINARY) $(DESTDIR)$(BINDIR)/$(BINARY)
 	install -d $(DESTDIR)$(USERUNITDIR)
 	sed 's|@BINDIR@|$(BINDIR)|g' packaging/systemd/shuttle.service.in > $(DESTDIR)$(USERUNITDIR)/shuttle.service
@@ -58,7 +62,7 @@ install: build
 	@echo "  systemctl --user daemon-reload && systemctl --user enable --now shuttle"
 	@echo "Then run shuttle to add a share and a shuttle; the service picks them up."
 
-uninstall:
+uninstall: uninstall-plasmoid
 	rm -f $(DESTDIR)$(BINDIR)/$(BINARY) $(DESTDIR)$(USERUNITDIR)/shuttle.service $(DESTDIR)$(APPDIR)/$(DESKTOP) \
 		$(DESTDIR)$(AUTOSTARTDIR)/$(TRAY) \
 		$(DESTDIR)$(ICONDIR)/scalable/apps/io.github.fqazzazee.Shuttle.svg \
@@ -106,10 +110,12 @@ package-files:
 	sed 's|@BINDIR@|/usr/bin|g' packaging/desktop/$(TRAY).in > $(PKGDIR)/$(TRAY)
 	cp -r extension $(PKGDIR)/extension
 	rm -rf $(PKGDIR)/extension/test
+	$(MAKE) -s plasmoid
+	cp -r build/plasmoid $(PKGDIR)/plasmoid
 	packaging/notices.sh > $(PKGDIR)/THIRD_PARTY_NOTICES
 	# Debian keeps every license in one copyright file, the one doc file
 	# that minimal images do not leave out.
-	{ cat LICENSE; printf '\n%s\n== The GNOME Shell extension: GPL-2.0-or-later\n\n' "$$(printf '=%.0s' $$(seq 78))"; \
+	{ cat LICENSE; printf '\n%s\n== The GNOME Shell extension and the KDE Plasma plasmoid: GPL-2.0-or-later\n\n' "$$(printf '=%.0s' $$(seq 78))"; \
 	  cat extension/LICENSE; cat $(PKGDIR)/THIRD_PARTY_NOTICES; } > $(PKGDIR)/copyright
 
 # The Android app's Go core: mobile/ bound into an .aar by the gomobile pinned
@@ -311,10 +317,10 @@ test-extension:
 
 # The KDE Plasma plasmoid, assembled in build/plasmoid: plasmoid/ with the
 # extension's lib/ beside its own code, as ES modules (QML imports those only
-# as .mjs), and the extension's icon. Installed for the user running make;
-# Plasma's system tray shows it by itself from the next login.
+# as .mjs), and the extension's icon. `make install` installs it with the
+# rest, install-plasmoid alone. Plasma's system tray shows it by itself from
+# the next login.
 PLASMOID_ID := io.github.fqazzazee.shuttle
-PLASMOIDDIR ?= $(HOME)/.local/share/plasma/plasmoids
 
 plasmoid:
 	rm -rf build/plasmoid
