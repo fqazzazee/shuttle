@@ -16,7 +16,7 @@ uses, contact fadi.qazzazee@gmail.com for a commercial license.
 
 The GNOME Shell extension in extension/, the KDE Plasma plasmoid in plasmoid/
 (built from the extension's code), and the files that lint and test them
-(eslint.config.js, package.json and test/extension/), are not covered by this
+(eslint.config.js, package.json, test/extension/ and test/plasma/controls.qml), are not covered by this
 file. They are licensed under the GNU General Public License, version 2 or (at
 your option) any later version: see extension/LICENSE and plasmoid/LICENSE.
 

@@ -39,14 +39,19 @@ export default [
             'prefer-const': 'error',
         },
     },
-    // The plasmoid's own code runs in QML's JavaScript engine too, which
-    // throws on what gjs takes: what has bitten is kept out here.
+    // The plasmoid's code runs in QML's JavaScript engine too, which lacks
+    // some of what gjs takes: what has bitten is kept out here. Its own
+    // code, and the extension's lib/, which it imports.
     {
-        files: ['plasmoid/**/*.mjs'],
+        files: ['plasmoid/**/*.mjs', 'extension/lib/**/*.js'],
         rules: {
             'no-restricted-properties': ['error', {
                 object: 'Object', property: 'fromEntries',
                 message: 'QML\'s engine (Qt 6.11) throws "Type error" on it: build the object in a loop.',
+            }],
+            'no-restricted-syntax': ['error', {
+                selector: 'ObjectExpression > SpreadElement',
+                message: 'QML\'s engine (Qt 6.11) cannot parse object spread: set the properties one by one.',
             }],
         },
     },

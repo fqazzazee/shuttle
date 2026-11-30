@@ -2,9 +2,10 @@
 
 // shuttle in Plasma's system tray: what the GNOME extension's indicator is in
 // GNOME's top bar. It asks the daemon how it is over D-Bus and shows the
-// state, and in its popup every shuttle with what it is doing, as the
-// extension does, from the extension's own lib/ (copied in as ES modules by
-// `make plasmoid`).
+// state, and in its popup every shuttle with what it is doing, with the
+// extension's controls: pause and resume all, a switch and Sync now for each.
+// What a state looks like and says comes from the extension's own lib/
+// (copied in as ES modules by `make plasmoid`).
 
 pragma ComponentBehavior: Bound
 
@@ -24,47 +25,69 @@ import "../code/state.mjs" as State
 PlasmoidItem {
     id: root
 
-    // Whether the daemon answered last time, and the state it gave.
+    // Whether the daemon answered last time; its state, and whether every
+    // shuttle is paused.
     property bool answered: false
     property string daemonState: ""
+    property bool allPaused: false
     readonly property string shown: answered && daemonState !== "" ? daemonState : State.NOT_RUNNING
     readonly property var look: State.presentation(shown)
     readonly property url busIcon: Qt.resolvedUrl("../icons/shuttle-symbolic.svg")
-    // The shuttles as the extension's dropdown has them (lib/shuttles.js's
-    // row), by name; and whether the daemon has listed them yet.
-    property var rows: []
+    // The shuttles: their names, each one's status from the daemon, and its
+    // row as the extension's dropdown has it (lib/shuttles.js); and whether
+    // the daemon has listed them yet. names changes only when the set of
+    // shuttles does, so the popup's rows, and their switches, are not made
+    // anew at every ask.
+    property var names: []
+    property var statuses: ({})
+    property var rows: ({})
     property bool listed: false
     readonly property string message: !answered ? State.presentation(State.NOT_RUNNING).label
-        : listed && rows.length === 0 ? Daemon.NO_SHUTTLES : ""
+        : listed && names.length === 0 ? Daemon.NO_SHUTTLES : ""
+    // Why the daemon refused the last request, until it takes one.
+    property string complaint: ""
+    // The D-Bus module's typed arguments, for daemon.mjs's messages.
+    readonly property var types: ({
+        string: v => new DBus.string(v),
+        bool: v => new DBus.bool(v),
+    })
 
     function ask() {
-        DBus.SessionBus.asyncCall({
-            service: Daemon.SERVICE,
-            path: Daemon.PATH,
-            iface: Daemon.INTERFACE,
-            member: "ListShuttles",
-            arguments: [],
-            signature: "",
-        }, reply => {
+        DBus.SessionBus.asyncCall(Daemon.listShuttles(), reply => {
             const all = Daemon.unwrap(reply.value);
             const now = Date.now();
-            root.rows = Object.keys(all).sort().map(name => Shuttles.row(name, all[name], now));
+            const names = Object.keys(all).sort();
+            if (names.join("\n") !== root.names.join("\n"))
+                root.names = names;
+            const rows = {};
+            for (const name of names)
+                rows[name] = Shuttles.row(name, all[name], now);
+            root.statuses = all;
+            root.rows = rows;
             root.listed = true;
         }, () => {
             root.listed = false;
         });
-        DBus.SessionBus.asyncCall({
-            service: Daemon.SERVICE,
-            path: Daemon.PATH,
-            iface: "org.freedesktop.DBus.Properties",
-            member: "GetAll",
-            arguments: [new DBus.string(Daemon.INTERFACE)],
-            signature: "(s)",
-        }, reply => {
-            root.daemonState = Daemon.unwrap(reply.value).State ?? "";
+        DBus.SessionBus.asyncCall(Daemon.properties(root.types), reply => {
+            const props = Daemon.unwrap(reply.value);
+            root.daemonState = props.State ?? "";
+            root.allPaused = props.Paused === true;
             root.answered = true;
         }, () => {
             root.answered = false;
+        });
+    }
+
+    // request asks the daemon for what message asks: a refusal is said in
+    // the popup, in the daemon's words (e.g. that the shuttle is turned off).
+    // Either way the popup asks the daemon how things are now.
+    function request(message, what) {
+        DBus.SessionBus.asyncCall(message, () => {
+            root.complaint = "";
+            root.ask();
+        }, e => {
+            root.complaint = `Cannot ${what}: ${e?.message || "no answer"}`;
+            root.ask();
         });
     }
 
@@ -74,7 +97,7 @@ PlasmoidItem {
 
     // For test/plasma; quiet unless debug logging is on.
     onShownChanged: console.debug("shuttle plasmoid:", shown)
-    onRowsChanged: console.debug("shuttle plasmoid rows:", rows.map(r => `${r.name}=${r.state}`).join(","))
+    onRowsChanged: console.debug("shuttle plasmoid rows:", names.map(n => `${n}=${rows[n]?.state}`).join(","))
 
     P5Support.DataSource {
         id: launcher
@@ -138,9 +161,31 @@ PlasmoidItem {
         Layout.preferredWidth: Kirigami.Units.gridUnit * 22
         spacing: Kirigami.Units.smallSpacing
 
-        Kirigami.Heading {
-            level: 4
-            text: root.look.label
+        RowLayout {
+            Layout.fillWidth: true
+            Kirigami.Heading {
+                level: 4
+                text: root.look.label
+                Layout.fillWidth: true
+            }
+            // Pauses (off) and resumes (on) every shuttle, as the extension's
+            // Quick Settings toggle does. A switch puts its binding back
+            // after a toggle: the daemon's answer is what it shows.
+            PlasmaComponents.Switch {
+                visible: root.answered
+                text: "All shuttles"
+                checked: !root.allPaused
+                onToggled: {
+                    root.request(Daemon.setPaused(root.types, "", !checked), checked ? "resume" : "pause");
+                    checked = Qt.binding(() => !root.allPaused);
+                }
+            }
+        }
+        PlasmaComponents.Label {
+            visible: root.complaint !== ""
+            text: root.complaint
+            color: Kirigami.Theme.negativeTextColor
+            wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
         PlasmaComponents.Label {
@@ -150,39 +195,69 @@ PlasmoidItem {
             opacity: 0.7
             Layout.fillWidth: true
         }
-        // A shuttle: its name and mode, when it last ran, and what it is
+        // A shuttle: its name and mode, when it last ran, Sync now and a
+        // switch that pauses (off) and resumes (on) it; under them what it is
         // doing or what needs the user.
         Repeater {
-            model: root.rows
+            model: root.names
             delegate: ColumnLayout {
                 id: shuttle
-                required property var modelData
+                required property string modelData
+                readonly property var row: root.rows[modelData] ?? ({})
+                readonly property var status: root.statuses[modelData] ?? ({})
+                // A shuttle turned off in the config has nothing to pause or
+                // sync: the TUI or the command line turns it back on.
+                readonly property bool off: status.State === "disabled"
                 spacing: 0
                 Layout.fillWidth: true
 
                 RowLayout {
                     Layout.fillWidth: true
                     Kirigami.Icon {
-                        source: State.presentation(shuttle.modelData.state).icon === State.SHUTTLE_ICON
-                            ? root.busIcon : State.presentation(shuttle.modelData.state).icon
+                        source: State.presentation(shuttle.row.state).icon === State.SHUTTLE_ICON
+                            ? root.busIcon : State.presentation(shuttle.row.state).icon
                         isMask: source === root.busIcon
                         color: Kirigami.Theme.textColor
                         Layout.preferredWidth: Kirigami.Units.iconSizes.small
                         Layout.preferredHeight: Kirigami.Units.iconSizes.small
                     }
                     PlasmaComponents.Label {
-                        text: shuttle.modelData.title
+                        text: shuttle.row.title ?? shuttle.modelData
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
                     PlasmaComponents.Label {
-                        text: shuttle.modelData.when
+                        text: shuttle.row.when ?? ""
                         opacity: 0.7
+                    }
+                    // With every shuttle paused, one cannot be synced or
+                    // resumed by itself: All shuttles resumes them.
+                    PlasmaComponents.ToolButton {
+                        visible: !shuttle.off
+                        enabled: !root.allPaused
+                        icon.name: "view-refresh-symbolic"
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        text: `Sync ${shuttle.modelData} now`
+                        Accessible.name: text
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        onClicked: root.request(Daemon.syncNow(root.types, shuttle.modelData), `sync ${shuttle.modelData}`)
+                    }
+                    PlasmaComponents.Switch {
+                        enabled: !root.allPaused && !shuttle.off
+                        checked: !shuttle.status.Paused
+                        Accessible.name: `${shuttle.modelData}: on`
+                        onToggled: {
+                            const name = shuttle.modelData;
+                            root.request(Daemon.setPaused(root.types, name, !checked), `${checked ? "resume" : "pause"} ${name}`);
+                            checked = Qt.binding(() => !shuttle.status.Paused);
+                        }
                     }
                 }
                 PlasmaComponents.Label {
-                    visible: text !== ""
-                    text: shuttle.modelData.detail
+                    readonly property string said: shuttle.off ? State.presentation("disabled").label : (shuttle.row.detail ?? "")
+                    visible: said !== ""
+                    text: said
                     wrapMode: Text.Wrap
                     opacity: 0.7
                     font: Kirigami.Theme.smallFont

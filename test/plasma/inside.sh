@@ -124,6 +124,29 @@ step "Open shuttle: what the plasmoid runs launches the app by its desktop file"
 kstart --application io.github.fqazzazee.Shuttle >/out/kstart.log 2>&1 || fail "kstart: $(cat /out/kstart.log)"
 until_ "kstart did not launch the app" test -f /tmp/opened
 
+step "the plasmoid's controls, as it sends them, through Plasma's D-Bus module"
+# control <args>: one request as the plasmoid's switches and buttons make it.
+control() {
+	QT_QPA_PLATFORM=offscreen /usr/lib64/qt6/bin/qml /opt/shuttle/controls.qml -- "$@" >>/out/controls.log 2>&1 ||
+		fail "the daemon refused $*: $(tail -1 /out/controls.log)"
+}
+# shuttle_is <state>: wait until `shuttle status` gives docs that state.
+shuttle_is() {
+	until_ "docs never became $1: $("$shuttle" status)" \
+		sh -c "'$shuttle' status | awk '\$1 == \"docs\" && \$4 == \"$1\" { f = 1 } END { exit !f }'"
+}
+control setPaused "" false # All shuttles, on
+shows idle
+control setPaused docs true # its switch, off
+shuttle_is paused
+lists docs=paused
+control setPaused docs false # its switch, on
+shuttle_is idle
+lists docs=idle
+echo "new" >"$HOME/docs/new.txt"
+control syncNow docs # Sync now
+until_ "Sync now did not sync" test -f /tmp/share/new.txt
+
 step "a second icon leaves the first"
 "$shuttle" tray 2>&1 | grep -q "the icon is shown already" || fail "a second icon did not leave"
 listed || fail "the first icon is gone from the tray"
