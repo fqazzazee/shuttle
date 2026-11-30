@@ -16,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/out"
 (cd "$root" && CGO_ENABLED=0 go build -trimpath -o "$tmp/bin/shuttle" ./cmd/shuttle && make -s plasmoid)
 cp -r "$root/build/plasmoid" "$tmp/bin/plasmoid"
-cp "$here/inside.sh" "$tmp/bin/"
+cp "$here/inside.sh" "$here/controls.qml" "$tmp/bin/"
 chmod -R a+rX "$tmp"
 
 $podman build -q -t shuttle-test-plasma -f "$here/Containerfile" "$here" >/dev/null

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import {APP, INTERFACE, OPEN, PATH, SERVICE, unwrap} from '../contents/code/daemon.mjs';
+import {APP, INTERFACE, OPEN, PATH, SERVICE, listShuttles, properties, setPaused, syncNow, unwrap} from '../contents/code/daemon.mjs';
 import {equal, ok, readRepoFile, test} from '../../extension/test/t.js';
 
 // The names the plasmoid calls are the daemon's: this reads them from it.
@@ -32,4 +32,31 @@ test('Open shuttle launches the installed desktop file', () => {
     ok(make.includes(`DESKTOP     := ${APP}.desktop`), `the Makefile installs no ${APP}.desktop`);
     readRepoFile(`packaging/desktop/${APP}.desktop.in`);
     equal(OPEN, `kstart --application ${APP}`);
+});
+
+// The calls the popup makes are methods the daemon has, with its argument
+// types: internal/bus exports its server's methods as they are in Go.
+test('every call is one of the daemon\'s methods, typed as there', () => {
+    const go = readRepoFile('internal/bus/server.go');
+    const dbusType = {string: 's', bool: 'b'};
+    const types = {string: v => ({s: v}), bool: v => ({b: v})};
+    const calls = [listShuttles(), syncNow(types, 'docs'), setPaused(types, 'docs', true), setPaused(types, '', false)];
+    for (const c of calls) {
+        equal(c.service, SERVICE, `${c.member}: service`);
+        equal(c.path, PATH, `${c.member}: path`);
+        equal(c.iface, INTERFACE, `${c.member}: interface`);
+        const m = go.match(new RegExp(`^func \\(s \\*server\\) ${c.member}\\(([^)]*)\\)`, 'm'));
+        ok(m, `server.go has no method ${c.member}`);
+        const want = m[1].split(',').filter(Boolean).map(p => dbusType[p.trim().split(/\s+/)[1]]).join('');
+        equal(c.signature, want ? `(${want})` : '', `${c.member}: signature`);
+        equal(c.arguments.map(a => Object.keys(a)[0]).join(''), want, `${c.member}: argument types`);
+    }
+    equal(JSON.stringify(setPaused(types, 'docs', true).arguments), JSON.stringify([{s: 'docs'}, {b: true}]));
+});
+
+test('the properties come from the Properties interface, for the daemon\'s', () => {
+    const p = properties({string: v => ({s: v})});
+    equal(p.iface, 'org.freedesktop.DBus.Properties');
+    equal(p.member, 'GetAll');
+    equal(JSON.stringify(p.arguments), JSON.stringify([{s: INTERFACE}]));
 });

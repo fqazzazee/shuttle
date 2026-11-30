@@ -23,6 +23,33 @@ export const NO_SHUTTLES = 'No shuttles yet: run shuttle in a terminal to add on
 // signals from QML.
 export const EVERY = 2000;
 
+// The messages for the daemon's methods, as SessionBus.asyncCall takes them.
+// types makes the typed arguments (the D-Bus module's string and bool in
+// QML; anything in the unit tests).
+function call(member, args = [], signature = '') {
+    return {service: SERVICE, path: PATH, iface: INTERFACE, member, arguments: args, signature};
+}
+
+export function listShuttles() {
+    return call('ListShuttles');
+}
+
+// properties gets the daemon's properties: State, Paused, the rates.
+export function properties(types) {
+    const m = call('GetAll', [types.string(INTERFACE)], '(s)');
+    m.iface = 'org.freedesktop.DBus.Properties';
+    return m;
+}
+
+export function syncNow(types, name) {
+    return call('SyncNow', [types.string(name)], '(s)');
+}
+
+// setPaused pauses or resumes the named shuttle, or every shuttle for "".
+export function setPaused(types, name, paused) {
+    return call('SetPaused', [types.string(name), types.bool(paused)], '(sb)');
+}
+
 // unwrap is a reply from org.kde.plasma.workspace.dbus as plain values, as
 // GJS's recursiveUnpack gives the extension: that module wraps strings and
 // numbers as {value}, leaves booleans bare, and gives arrays as array-likes
