@@ -360,17 +360,26 @@ out again.
 
 ### KDE Plasma and other desktops
 
-**In the next release, not in v0.4.0;** from source now. Outside GNOME, shuttle shows an icon
-in the panel's tray: KDE Plasma's, and any other that shows StatusNotifierItem icons (XFCE,
-Cinnamon, Budgie, waybar). Its badge says whether shuttle is syncing, paused or needs you, and
-is greyed when the service is not running. Its tooltip says the rest. Its menu syncs every
-shuttle now, pauses and resumes them all, starts the service, or opens the terminal interface,
-as a left click does.
+**In the next release, not in v0.4.0;** from source now.
 
-The RPM and DEB start it at login for every user (`/etc/xdg/autostart`); `make install`
-starts it for you alone (`~/.config/autostart`). GNOME skips it, as the extension is the icon
-there. Run `shuttle tray` to show it now; to keep it from starting, turn it off in your
-desktop's autostart settings.
+On KDE Plasma 6, a plasmoid shows shuttle in the system tray, as the extension does in GNOME:
+the overall state's icon (pulsing while it syncs), and in its popup every shuttle with when it
+last ran and what it is doing or what needs you. An "All shuttles" switch pauses and resumes
+every shuttle; each shuttle has its own switch and a "Sync now" button; "Open shuttle" opens
+the terminal interface. The RPM and DEB install it for every user, and `make install` for you
+alone (`make install-plasmoid` installs it by itself, `make uninstall-plasmoid` takes it out).
+Plasma's tray shows it by itself from your next login; System Tray settings > Entries hides it.
+It is tested on Plasma 6.8 (Fedora 44) and written for 6.3 (Debian stable) on, not yet tried
+there.
+
+On other desktops whose panel shows StatusNotifierItem icons (XFCE, Cinnamon, Budgie, waybar),
+shuttle shows an icon in the tray instead. Its badge says whether shuttle is syncing, paused or
+needs you, and is greyed when the service is not running; its tooltip says the rest. Its menu
+syncs every shuttle now, pauses and resumes them all, starts the service, or opens the terminal
+interface, as a left click does. The RPM and DEB start it at login for every user
+(`/etc/xdg/autostart`), `make install` for you alone (`~/.config/autostart`); GNOME and Plasma
+skip it, as the extension and the plasmoid are the icon there. Run `shuttle tray` to show it
+now; to keep it from starting, turn it off in your desktop's autostart settings.
 
 ## Use
 
