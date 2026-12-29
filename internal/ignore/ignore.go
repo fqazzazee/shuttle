@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 type rule struct {
@@ -150,7 +151,9 @@ func translate(glob string) (string, error) {
 				return "", fmt.Errorf("ends with an unfinished escape")
 			}
 			i++
-			b.WriteString(regexp.QuoteMeta(string(glob[i])))
+			_, size := utf8.DecodeRuneInString(glob[i:])
+			b.WriteString(regexp.QuoteMeta(glob[i : i+size]))
+			i += size - 1
 		case '*':
 			if i+1 < len(glob) && glob[i+1] == '*' {
 				atStart := i == 0 || glob[i-1] == '/'
@@ -180,7 +183,11 @@ func translate(glob string) (string, error) {
 			b.WriteString("[" + strings.ReplaceAll(class, `\`, `\\`) + "]")
 			i = end
 		default:
-			b.WriteString(regexp.QuoteMeta(string(c)))
+			// A whole character, not its first byte: string(c) of one byte
+			// of "é" is another letter, and the pattern would match nothing.
+			_, size := utf8.DecodeRuneInString(glob[i:])
+			b.WriteString(regexp.QuoteMeta(glob[i : i+size]))
+			i += size - 1
 		}
 	}
 	return b.String(), nil
