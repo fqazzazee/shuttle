@@ -3,7 +3,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -449,12 +448,12 @@ func pairOf(cfg *config.Config, s *config.Shuttle) string {
 	switch sh.Type {
 	case config.ShareSMB:
 		// SMB names are case-insensitive: host, share, user and domain.
-		server = strings.ToLower(fmt.Sprintf("smb://%s;%s@%s:%d/%s", sh.Domain, sh.User, sh.Host, cmp.Or(sh.Port, 445), sh.Share))
+		server = strings.ToLower(fmt.Sprintf("smb://%s;%s@%s/%s", sh.Domain, sh.User, sh.Server(), sh.Share))
 	case config.ShareNFS3:
 		// The IDs as sent: a uid spelled out that is the user's own is the
 		// same user.
 		uid, gid, _, _ := shares.NFSUser(&sh) // without IDs on Windows it cannot be opened: any key does
-		server = fmt.Sprintf("nfs://%d:%d@%s:%d%s", uid, gid, strings.ToLower(sh.Host), cmp.Or(sh.Port, 2049), sh.Export)
+		server = fmt.Sprintf("nfs://%d:%d@%s%s", uid, gid, sh.Server(), sh.Export)
 	default:
 		server = "path:" + sh.Path
 	}
