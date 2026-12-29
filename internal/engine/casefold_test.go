@@ -521,3 +521,199 @@ func TestCaseRenameWithEditBothFold(t *testing.T) {
 		t.Errorf("next run planned %d actions", res.Planned)
 	}
 }
+
+// What is ignored or not selected is left alone on both sides, however each
+// spells it: left out of one scan only, it would read as deleted there.
+func TestIgnoredAcrossSpellingsIsLeftAlone(t *testing.T) {
+	const jpg = "photos/raw/a.jpg"
+	for _, tt := range []struct {
+		name string
+		set  func(s *config.Settings)
+		file string // the share's spelling
+		here string // the local one
+	}{
+		{"exclude, local spelling", func(s *config.Settings) { s.Exclude = []string{"photos/RAW"} }, jpg, "photos/RAW/a.jpg"},
+		{"exclude, share's spelling", func(s *config.Settings) { s.Exclude = []string{"photos/raw"} }, jpg, "photos/RAW/a.jpg"},
+		{"exclude, neither's spelling", func(s *config.Settings) { s.Exclude = []string{"Photos/Raw"} }, jpg, "photos/RAW/a.jpg"},
+		{"ignore, local spelling", func(s *config.Settings) { s.Ignore = []string{"RAW/"} }, jpg, "photos/RAW/a.jpg"},
+		{"ignore, share's spelling", func(s *config.Settings) { s.Ignore = []string{"/photos/raw"} }, jpg, "photos/RAW/a.jpg"},
+		{"ignore, outside ASCII", func(s *config.Settings) { s.Ignore = []string{"ÉTÉ/"} }, "photos/été/a.jpg", "photos/ÉTÉ/a.jpg"},
+		{"ignore, a file", func(s *config.Settings) { s.Ignore = []string{"*.JPG"} }, "photos/a.jpg", "photos/a.JPG"},
+		{"ignore, re-included in the local spelling only",
+			func(s *config.Settings) { s.Ignore = []string{"*.jpg", "!keep.jpg"} }, "photos/Keep.jpg", "photos/keep.jpg"},
+		{"include leaves it out", func(s *config.Settings) { s.Include = []string{"Other.txt"} }, jpg, "photos/RAW/a.jpg"},
+	} {
+		for _, side := range []string{"local", "share", "both"} {
+			t.Run(tt.name+", folding "+side, func(t *testing.T) {
+				h := newFoldingHarness(t, side, config.ModeSync)
+				syncRespelled(t, h, tt.file, tt.here)
+				tt.set(&h.settings)
+				// Edits, too, must stay where they are.
+				write(t, h.localDir, tt.here, "edited here", t1)
+				write(t, h.remoteDir, tt.file, "edited on the share, too", t1.Add(time.Hour))
+				wantLocal, wantRemote := listing(t, h.localDir), listing(t, h.remoteDir)
+
+				actions, err := Preview(context.Background(), &h.opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i := range actions {
+					if actions[i].Op != OpForget {
+						t.Errorf("preview plans %s %s", actions[i].Op, actions[i].Path)
+					}
+				}
+				for run := range 2 {
+					res := h.run()
+					if res.Deleted != 0 || res.Copied != 0 || res.Created != 0 || len(res.Conflicts) != 0 {
+						t.Errorf("run %d: %+v, want nothing changed", run, res)
+					}
+					if got := listing(t, h.localDir); got != wantLocal {
+						t.Fatalf("run %d: local = %s\nwant    %s", run, got, wantLocal)
+					}
+					if got := listing(t, h.remoteDir); got != wantRemote {
+						t.Fatalf("run %d: share = %s\nwant    %s", run, got, wantRemote)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Ignored after it was synced and unchanged on both sides, a folder is at
+// its most exposed: a side that seems to lack it deletes it on the other.
+func TestIgnoringASyncedFolderDeletesNeitherSpelling(t *testing.T) {
+	for _, mode := range []config.Mode{config.ModeSync, config.ModePush, config.ModePull} {
+		for _, side := range []string{"local", "share", "both"} {
+			for _, marked := range []string{"photos/RAW", "photos/raw"} {
+				for how, set := range map[string]func(s *config.Settings){
+					"exclude": func(s *config.Settings) { s.Exclude = []string{marked} },
+					"ignore":  func(s *config.Settings) { s.Ignore = []string{path.Base(marked) + "/"} },
+					"include": func(s *config.Settings) { s.Include = []string{marked} },
+				} {
+					t.Run(string(mode)+", folding "+side+", "+how+" "+marked, func(t *testing.T) {
+						h := newFoldingHarness(t, side, mode)
+						syncRespelled(t, h, "photos/raw/a.jpg", "photos/RAW/a.jpg")
+						wantLocal, wantRemote := listing(t, h.localDir), listing(t, h.remoteDir)
+						set(&h.settings)
+
+						for run := range 2 {
+							if res := h.run(); res.Deleted != 0 || res.Copied != 0 {
+								t.Errorf("run %d: %+v, want nothing changed", run, res)
+							}
+							if got := listing(t, h.localDir); got != wantLocal {
+								t.Fatalf("run %d: local = %s\nwant    %s", run, got, wantLocal)
+							}
+							if got := listing(t, h.remoteDir); got != wantRemote {
+								t.Fatalf("run %d: share = %s\nwant    %s", run, got, wantRemote)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// A copy deleted while its path is ignored is not a deletion to carry across
+// once the pattern goes: the path syncs as if for the first time.
+func TestDeletedWhileIgnoredAcrossSpellingsComesBack(t *testing.T) {
+	h := newFoldingHarness(t, "local", config.ModeSync)
+	syncRespelled(t, h, "photos/raw/a.jpg", "photos/RAW/a.jpg")
+	h.settings.Ignore = []string{"RAW/"}
+	h.run()
+	if err := os.RemoveAll(filepath.Join(h.remoteDir, "photos", "raw")); err != nil {
+		t.Fatal(err)
+	}
+	h.run()
+	h.settings.Ignore = nil
+
+	if res := h.run(); res.Deleted != 0 {
+		t.Errorf("result = %+v, want nothing deleted", res)
+	}
+	for _, dir := range []string{h.localDir, h.remoteDir} {
+		if got, ok := read(t, dir, "photos/RAW/a.jpg"); !ok || got != "photo" {
+			t.Errorf("photos/RAW/a.jpg = %q, %v, want it on both sides", got, ok)
+		}
+	}
+}
+
+// An include list in one side's spelling selects the other side's too, and
+// still nothing else.
+func TestIncludeSelectsBothSpellings(t *testing.T) {
+	for _, marked := range []string{"photos/RAW", "photos/raw"} {
+		t.Run(marked, func(t *testing.T) {
+			h := newFoldingHarness(t, "local", config.ModeSync)
+			syncRespelled(t, h, "photos/raw/a.jpg", "photos/RAW/a.jpg")
+			h.settings.Include = []string{marked}
+			write(t, h.localDir, "photos/RAW/a.jpg", "edited", t1)
+			write(t, h.localDir, "other.txt", "not selected", t1)
+
+			if res := h.run(); res.Copied != 1 || res.Deleted != 0 || len(res.Conflicts) != 0 {
+				t.Errorf("result = %+v, want one copy", res)
+			}
+			if got, want := listing(t, h.remoteDir), "other.txt=other photos/ photos/raw/ photos/raw/a.jpg=edited"; got != want {
+				t.Errorf("share = %s\nwant    %s", got, want)
+			}
+		})
+	}
+}
+
+// Where neither side folds case, RAW and raw are two folders, and ignoring
+// one leaves the other alone.
+func TestIgnoredMatchesExactCaseWhereNoSideFolds(t *testing.T) {
+	shareHoldsWhatNTFSCannot(t)
+	for how, set := range map[string]func(s *config.Settings){
+		"exclude": func(s *config.Settings) { s.Exclude = []string{"RAW"} },
+		"ignore":  func(s *config.Settings) { s.Ignore = []string{"RAW/"} },
+		"include": func(s *config.Settings) { s.Include = []string{"raw"} },
+	} {
+		t.Run(how, func(t *testing.T) {
+			h := newFoldingHarness(t, "neither", config.ModeSync)
+			set(&h.settings)
+			write(t, h.localDir, "RAW/a.jpg", "upper", t0)
+			write(t, h.localDir, "raw/a.jpg", "lower", t0)
+			h.run()
+			if got := listing(t, h.remoteDir); got != "raw/ raw/a.jpg=lower" {
+				t.Errorf("share = %s, want raw alone", got)
+			}
+		})
+	}
+}
+
+// newFoldingHarness is a harness whose local side, share, both or neither
+// ignore case, as side says.
+func newFoldingHarness(t *testing.T, side string, mode config.Mode) *harness {
+	t.Helper()
+	h := newPhoneHarness(t, mode, config.DeletionsMirror)
+	open := func(dir string, folds bool) fsys.FS {
+		if folds {
+			p := openPhoneFS(t, dir)
+			t.Cleanup(func() { p.Close() })
+			return p
+		}
+		l, err := fsys.OpenLocalWith(dir, fsys.Names{}) // Linux's rules, on any OS
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		return l
+	}
+	h.opts.Local = open(h.localDir, side == "local" || side == "both")
+	h.opts.Remote = open(h.remoteDir, side == "share" || side == "both")
+	return h
+}
+
+// syncRespelled syncs file, and other.txt beside it, and leaves file spelled
+// here locally and as it was on the share, both recorded as synced.
+func syncRespelled(t *testing.T, h *harness, file, here string) {
+	t.Helper()
+	for _, dir := range []string{h.localDir, h.remoteDir} {
+		write(t, dir, "other.txt", "other", t0)
+	}
+	write(t, h.localDir, here, "photo", t0)
+	write(t, h.remoteDir, file, "photo", t0)
+	h.run()
+	if res := h.run(); res.Planned != 0 {
+		t.Fatalf("not in sync to start with: %d planned", res.Planned)
+	}
+}

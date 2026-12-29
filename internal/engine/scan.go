@@ -27,6 +27,7 @@ type scanned struct {
 	entries     map[string]fsys.FileInfo
 	unsupported []string        // symlinks and the like, labelled with the side
 	special     []string        // the same paths, as they are on this side
+	ignored     []string        // paths the patterns match, or not selected
 	temps       []fsys.FileInfo // leftover in-progress writes
 }
 
@@ -51,6 +52,7 @@ func scan(ctx context.Context, f fsys.FS, side string, ignored *ignore.Matcher, 
 				out.temps = append(out.temps, info)
 			}
 		case ignored.Match(info.Name, info.Kind == fsys.KindDir):
+			out.ignored = append(out.ignored, info.Name)
 			if info.Kind == fsys.KindDir {
 				return fs.SkipDir
 			}
@@ -138,18 +140,46 @@ func leaveOutSpecial(o *Options, local, remote *scanned, records map[string]stat
 	if len(held) == 0 {
 		return nil
 	}
-	isHeld := func(p string) bool {
-		for ; p != "."; p = path.Dir(p) {
-			if held[key(p)] {
+	isHeld := heldBy(held, key)
+	maps.DeleteFunc(local.entries, func(p string, _ fsys.FileInfo) bool { return isHeld(p) })
+	maps.DeleteFunc(remote.entries, func(p string, _ fsys.FileInfo) bool { return isHeld(p) })
+	maps.DeleteFunc(records, func(p string, _ state.Record) bool { return isHeld(p) })
+	return parents
+}
+
+// heldBy reports whether a path or a folder it is in has its key in held.
+func heldBy(held map[string]bool, key func(string) string) func(p string) bool {
+	return func(p string) bool {
+		for k := key(p); k != "."; k = path.Dir(k) {
+			if held[k] {
 				return true
 			}
 		}
 		return false
 	}
+}
+
+// leaveOutIgnored takes out of both scans, where a side ignores case, every
+// path that is ignored in either side's spelling, with everything below it:
+// missing from one scan only, it would read as deleted on that side. Its
+// record stays among the records, to be dropped like that of any ignored
+// path: kept, it would turn a copy deleted while ignored into a deletion on
+// the other side the day the pattern goes.
+func leaveOutIgnored(o *Options, local, remote *scanned) {
+	fo := foldingOf(o)
+	if !fo.local && !fo.remote {
+		return
+	}
+	held := map[string]bool{}
+	for _, p := range slices.Concat(local.ignored, remote.ignored) {
+		held[fo.key(p)] = true
+	}
+	if len(held) == 0 {
+		return
+	}
+	isHeld := heldBy(held, fo.key)
 	maps.DeleteFunc(local.entries, func(p string, _ fsys.FileInfo) bool { return isHeld(p) })
 	maps.DeleteFunc(remote.entries, func(p string, _ fsys.FileInfo) bool { return isHeld(p) })
-	maps.DeleteFunc(records, func(p string, _ state.Record) bool { return isHeld(p) })
-	return parents
 }
 
 // keepParents drops planned deletions of the folders around held paths: such
@@ -165,14 +195,14 @@ func keepParents(o *Options, actions []Action, parents map[string]bool) []Action
 }
 
 // scanBoth scans both sides at once; the remote side is usually the slow one.
-func scanBoth(ctx context.Context, local, remote fsys.FS, ignored *ignore.Matcher, t *Tracker) (l, r scanned, err error) {
+func scanBoth(ctx context.Context, o *Options, ignored *ignore.Matcher) (l, r scanned, err error) {
 	var (
 		wg         sync.WaitGroup
 		lErr, rErr error
 	)
-	t.phase(PhaseScanning, 0, 0)
-	wg.Go(func() { l, lErr = scan(ctx, local, "local", ignored, t) })
-	wg.Go(func() { r, rErr = scan(ctx, remote, "remote", ignored, t) })
+	o.Tracker.phase(PhaseScanning, 0, 0)
+	wg.Go(func() { l, lErr = scan(ctx, o.Local, "local", ignored, o.Tracker) })
+	wg.Go(func() { r, rErr = scan(ctx, o.Remote, "remote", ignored, o.Tracker) })
 	wg.Wait()
 	if lErr != nil {
 		return l, r, fmt.Errorf("scanning local folder: %w", lErr)
@@ -180,5 +210,6 @@ func scanBoth(ctx context.Context, local, remote fsys.FS, ignored *ignore.Matche
 	if rErr != nil {
 		return l, r, fmt.Errorf("scanning remote folder: %w", rErr)
 	}
+	leaveOutIgnored(o, &l, &r)
 	return l, r, nil
 }

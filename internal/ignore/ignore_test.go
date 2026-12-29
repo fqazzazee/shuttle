@@ -161,6 +161,64 @@ func TestSelectWithPatterns(t *testing.T) {
 	}
 }
 
+func TestFold(t *testing.T) {
+	tests := []struct {
+		name             string
+		patterns         []string
+		include, exclude []string
+		path             string
+		isDir            bool
+		want             bool
+	}{
+		{"pattern in the other case", []string{"RAW/"}, nil, nil, "photos/raw", true, true},
+		{"path in the other case", []string{"/photos/raw"}, nil, nil, "Photos/RAW", true, true},
+		{"another name", []string{"RAW/"}, nil, nil, "photos/raws", true, false},
+		{"folders only, still", []string{"RAW/"}, nil, nil, "photos/raw", false, false},
+		{"class", []string{"[A-Z]MG*.jpg"}, nil, nil, "img1.JPG", false, true},
+		{"range across the cases", []string{"[Z-a]x"}, nil, nil, "Zx", false, true},
+		{"after a class and an escape", []string{`[0-9]\RAW`}, nil, nil, "1raw", false, true},
+		{"escaped [", []string{`\[RAW`}, nil, nil, "[raw", false, true},
+		{"comment with a [", []string{"# [", "RAW"}, nil, nil, "raw", false, true},
+		{"re-included in the other case", []string{"*.txt", "!KEEP.txt"}, nil, nil, "KEEP.TXT", false, false},
+		{"but ignored in its own spelling", []string{"*.txt", "!KEEP.txt"}, nil, nil, "keep.txt", false, true},
+		{"negated class, own spelling", []string{"[!a-z]x"}, nil, nil, "Ax", false, true},
+		{"excluded in the other case", nil, nil, []string{"photos/RAW"}, "Photos/raw/a.jpg", false, true},
+		{"next to it", nil, nil, []string{"photos/RAW"}, "Photos/rawer", true, false},
+		{"included in the other case", nil, []string{"photos/RAW"}, nil, "Photos/raw/a.jpg", false, false},
+		{"on the way to it", nil, []string{"photos/RAW"}, nil, "Photos", true, false},
+		{"not included", nil, []string{"photos/RAW"}, nil, "photos/b.jpg", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Compile(tt.patterns)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Select(tt.include, tt.exclude)
+			if err := m.Fold(strings.ToLower); err != nil {
+				t.Fatal(err)
+			}
+			if got := m.Match(tt.path, tt.isDir); got != tt.want {
+				t.Errorf("Match(%q, dir=%v) = %v, want %v", tt.path, tt.isDir, got, tt.want)
+			}
+		})
+	}
+}
+
+// The key is the folder's, not Go's idea of case: "ß" is "ss" to Android.
+func TestFoldGoesByTheKey(t *testing.T) {
+	m, err := Compile([]string{"STRASSE/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Fold(func(p string) string { return strings.ReplaceAll(strings.ToLower(p), "ß", "ss") }); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Match("straße", true) {
+		t.Error("STRASSE/ does not match straße")
+	}
+}
+
 func TestCompileErrors(t *testing.T) {
 	for _, p := range []string{"file[0-9", `trailing\`, "/", "!/"} {
 		if _, err := Compile([]string{"ok", p}); err == nil {
