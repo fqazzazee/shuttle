@@ -296,9 +296,10 @@ what neither sets takes the default.
   least 10 files and more than this percent of that side's files. Fewer than 10 deletions are
   never held.
 - **`versioning`:** `trash` keeps everything for `keep`; `simple` keeps the last `count` of each
-  file (default 5); `staggered` thins versions out with age, up to `keep` (default `365d`, `0`
-  for no limit). All three take `size_cap`, such as `"10GB"`: past it, the oldest go first. A
-  shuttle that sets `versioning` replaces its profile's table entirely.
+  file (default 5); `staggered` keeps every version for an hour, then the first of each hour for
+  a day, the first of each day for 30 days and the first of each week after that, up to `keep`
+  (default `365d`, `0` for no limit). All three take `size_cap`, such as `"10GB"`: past it, the
+  oldest go first. A shuttle that sets `versioning` replaces its profile's table entirely.
 - **`ignore`:** a shuttle's list replaces its profile's; `ignore_add` adds to it. In a settings
   form, lists are typed with commas between: `*.tmp, node_modules/`. A pattern with a comma in it
   goes in double quotes: `"Report, final.pdf", *.tmp`. So does one that starts with a quote, and

@@ -102,12 +102,12 @@ func TestExpired(t *testing.T) {
 			config.Versioning{Kind: config.VersioningStaggered, Keep: 365 * d},
 			versions("a", now,
 				time.Minute, 2*time.Minute, // first hour: both kept
-				90*time.Minute, 100*time.Minute, // same hour bucket: the newer stays
-				50*h, 60*h, // same day bucket (day 2): the newer stays
-				40*d, 41*d, // same week bucket: the newer stays
+				95*time.Minute, 100*time.Minute, // 13:55 and 13:50: the first stays
+				50*h, 60*h, // 13:30 and 03:30 on one day: the first stays
+				40*d, 41*d, // Tuesday and Monday of one week: the first stays
 				400*d, // past the maximum age
 			),
-			[]time.Duration{100 * time.Minute, 60 * h, 41 * d, 400 * d}},
+			[]time.Duration{95 * time.Minute, 50 * h, 40 * d, 400 * d}},
 		{"staggered with no maximum age keeps old versions",
 			config.Versioning{Kind: config.VersioningStaggered},
 			versions("a", now, 1000*d), nil},
@@ -123,6 +123,117 @@ func TestExpired(t *testing.T) {
 				t.Errorf("expired ages = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestStaggeredOverTime prunes every ten minutes while a file is edited, as a
+// running shuttle does. What a prune drops is gone for the next one, so only
+// this shows the history that builds up. UTC keeps clock changes out of it.
+func TestStaggeredOverTime(t *testing.T) {
+	const d = 24 * time.Hour
+	at := func(month time.Month, day, hour, minute int) time.Time {
+		return time.Date(2026, month, day, hour, minute, 0, 0, time.UTC)
+	}
+	every := func(step time.Duration, from, to time.Time) []time.Time {
+		var out []time.Time
+		for ; !from.After(to); from = from.Add(step) {
+			out = append(out, from)
+		}
+		return out
+	}
+	tests := []struct {
+		name  string
+		keep  time.Duration
+		edits []time.Time
+		end   time.Time
+		want  []time.Time
+	}{
+		// 1 June 2026 is a Monday, so the first version of each week is Monday's.
+		{"an edit a day: daily for 30 days, then weekly", 365 * d,
+			every(d, at(6, 1, 9, 0), at(9, 8, 9, 0)), at(9, 8, 12, 0),
+			slices.Concat(
+				every(7*d, at(6, 1, 9, 0), at(8, 3, 9, 0)),
+				every(d, at(8, 10, 9, 0), at(9, 8, 9, 0)),
+			)},
+		{"nothing past the maximum age", 60 * d,
+			every(d, at(6, 1, 9, 0), at(9, 8, 9, 0)), at(9, 8, 12, 0),
+			slices.Concat(
+				every(7*d, at(7, 13, 9, 0), at(8, 3, 9, 0)),
+				every(d, at(8, 10, 9, 0), at(9, 8, 9, 0)),
+			)},
+		{"an edit an hour: hourly for a day, then daily", 365 * d,
+			every(time.Hour, at(6, 1, 0, 0), at(6, 10, 12, 0)), at(6, 10, 12, 30),
+			slices.Concat(
+				every(d, at(6, 1, 0, 0), at(6, 9, 0, 0)),
+				every(time.Hour, at(6, 9, 13, 0), at(6, 10, 12, 0)),
+			)},
+		{"an edit every ten minutes: all for an hour, then hourly, then daily", 365 * d,
+			every(10*time.Minute, at(6, 1, 0, 0), at(6, 3, 12, 30)), at(6, 3, 12, 30),
+			slices.Concat(
+				every(d, at(6, 1, 0, 0), at(6, 2, 0, 0)),
+				every(time.Hour, at(6, 2, 13, 0), at(6, 3, 11, 0)),
+				every(10*time.Minute, at(6, 3, 11, 40), at(6, 3, 12, 30)),
+			)},
+	}
+	// tier is which part of the schedule a version of this age is in.
+	tier := func(age time.Duration) int {
+		switch {
+		case age < time.Hour:
+			return 0
+		case age < d:
+			return 1
+		case age < 30*d:
+			return 2
+		}
+		return 3
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := config.Versioning{Kind: config.VersioningStaggered, Keep: tt.keep}
+			const step = 10 * time.Minute
+			edits := tt.edits
+			var kept []version
+			for now := edits[0]; !now.After(tt.end); now = now.Add(step) {
+				if len(edits) > 0 && edits[0].Equal(now) {
+					kept = append(kept, versions("a", now, 0)...)
+					edits = edits[1:]
+				}
+				for _, x := range expired(v, kept, now) {
+					// A version an earlier prune kept is safe until it is old
+					// enough for the next part of the schedule.
+					age := now.Sub(x.at)
+					if age <= tt.keep && tier(age) == tier(age-step) {
+						t.Fatalf("at %s the version from %s went, %s old", now, x.at, age)
+					}
+					kept = slices.DeleteFunc(kept, func(k version) bool { return k.path == x.path })
+				}
+			}
+			var got []time.Time
+			for _, x := range kept {
+				got = append(got, x.at)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("%d versions left: %v\nwant %d: %v", len(got), got, len(tt.want), tt.want)
+			}
+		})
+	}
+}
+
+// A day is the local one that a version's name shows, not the UTC one.
+func TestStaggeredDaysAreLocal(t *testing.T) {
+	zone := time.FixedZone("UTC+10", 10*60*60)
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, zone)
+	var vs []version
+	for _, at := range []time.Time{
+		time.Date(2026, 6, 4, 23, 30, 0, 0, zone),
+		time.Date(2026, 6, 5, 0, 30, 0, 0, zone), // still 4 June in UTC
+		time.Date(2026, 6, 5, 23, 30, 0, 0, zone),
+	} {
+		vs = append(vs, versions("a", at, 0)...)
+	}
+	got := expired(config.Versioning{Kind: config.VersioningStaggered}, vs, now)
+	if len(got) != 1 || got[0].path != vs[2].path {
+		t.Errorf("expired = %+v, want only %s", got, vs[2].path)
 	}
 }
 
@@ -399,8 +510,7 @@ func TestEveryVersioningKindEndToEnd(t *testing.T) {
 		{"trash keeps what is young enough", config.Versioning{Kind: config.VersioningTrash, Keep: 5 * 24 * time.Hour}, 3},
 		{"trash past its keep", config.Versioning{Kind: config.VersioningTrash, Keep: 3 * 24 * time.Hour}, 0},
 		{"simple keeps the last 2", config.Versioning{Kind: config.VersioningSimple, Count: 2}, 2},
-		// Aged 4 days and 0.5 to 2.5 hours, all three fall in one daily bucket:
-		// the newest stays.
+		// Four days old and all from one day: the first of them stays.
 		{"staggered thins to one a day", config.Versioning{Kind: config.VersioningStaggered, Keep: 365 * 24 * time.Hour}, 1},
 		// Each version is 2 bytes: a 4-byte cap fits the newest two.
 		{"size cap keeps what fits", config.Versioning{Kind: config.VersioningTrash, Keep: 5 * 24 * time.Hour, SizeCap: 4}, 2},
