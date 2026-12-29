@@ -29,13 +29,15 @@ func IsTemp(name string) bool {
 // time, and renames it over name. On failure the temp file is removed and name is left as it was.
 // It returns the number of bytes written.
 func WriteFile(ctx context.Context, fsys FS, name string, r io.Reader, mtime time.Time) (int64, error) {
-	return WriteFileLike(ctx, fsys, name, name, r, mtime)
+	return WriteFileChecked(ctx, fsys, name, r, mtime, nil)
 }
 
-// WriteFileLike is WriteFile with the new file's permissions taken from the
-// file at like, where the FS has permissions (PermCreator). Versioning moves
-// the old file away before the write, so like is not always name.
-func WriteFileLike(ctx context.Context, fsys FS, name, like string, r io.Reader, mtime time.Time) (n int64, err error) {
+// WriteFileChecked is WriteFile with a last word before name is replaced:
+// ready, if not nil, runs once the temp file is complete, right before the
+// rename. If it fails, so does the write, and name is not touched. A long
+// transfer leaves time for name to change, and only ready sees it as it is
+// at the end.
+func WriteFileChecked(ctx context.Context, fsys FS, name string, r io.Reader, mtime time.Time, ready func() error) (n int64, err error) {
 	if err := checkPath("write", name); err != nil {
 		return 0, err
 	}
@@ -45,7 +47,7 @@ func WriteFileLike(ctx context.Context, fsys FS, name, like string, r io.Reader,
 	}
 	var w io.WriteCloser
 	if c, ok := fsys.(PermCreator); ok {
-		w, err = c.CreateLike(ctx, tmp, like)
+		w, err = c.CreateLike(ctx, tmp, name)
 	} else {
 		w, err = fsys.Create(ctx, tmp)
 	}
@@ -78,6 +80,12 @@ func WriteFileLike(ctx context.Context, fsys FS, name, like string, r io.Reader,
 	err = fsys.Chtimes(ctx, tmp, mtime)
 	if err != nil {
 		return n, err
+	}
+	if ready != nil {
+		err = ready()
+		if err != nil {
+			return n, err
+		}
 	}
 	return n, fsys.Rename(ctx, tmp, name)
 }

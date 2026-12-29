@@ -143,8 +143,9 @@ func (e *executor) copy(a *Action, toRemote bool) error {
 
 // copyFile copies p from one side to the other. srcInfo and dstInfo are what
 // the two sides are expected to hold (dstInfo nil: nothing); if either side
-// no longer matches, nothing is written. A planned copy counts towards the
-// run's progress; a conflict's copies do not.
+// no longer matches, nothing is written. The destination is checked again once
+// the new copy is ready to take its name, since a transfer can take minutes. A
+// planned copy counts towards the run's progress; a conflict's copies do not.
 func (e *executor) copyFile(p string, toRemote bool, srcInfo, dstInfo *fsys.FileInfo, planned bool) error {
 	src, dst := e.o.Remote, e.o.Local
 	if toRemote {
@@ -166,28 +167,27 @@ func (e *executor) copyFile(p string, toRemote bool, srcInfo, dstInfo *fsys.File
 	if err != nil {
 		return err
 	}
-	// The file about to be replaced goes to the versions folder first. If the
-	// new copy then fails, it is put back, so a failed copy loses nothing.
+	// The file about to be replaced goes to the versions folder only once the
+	// new copy is ready: another device syncing the same share would read a
+	// name missing for the whole transfer as a deletion.
 	var kept string
-	if dstInfo != nil && dstInfo.Kind == fsys.KindFile {
-		if kept, err = e.keepVersion(dst, p); err != nil {
-			r.Close()
+	ready := func() error {
+		if _, err := e.unchanged(dst, p, dstInfo); err != nil {
 			return err
 		}
-	}
-	like := p
-	if kept != "" {
-		like = kept
+		if dstInfo == nil || dstInfo.Kind != fsys.KindFile {
+			return nil
+		}
+		var err error
+		kept, err = e.keepVersion(dst, p)
+		return err
 	}
 	h := sha256.New()
-	n, err := fsys.WriteFileLike(e.ctx, dst, p, like, io.TeeReader(e.limit(upTo(r, p, min(srcInfo.Size, math.MaxInt64-growthAllowance)+growthAllowance), toRemote, planned), h), srcInfo.ModTime)
+	n, err := fsys.WriteFileChecked(e.ctx, dst, p, io.TeeReader(e.limit(upTo(r, p, min(srcInfo.Size, math.MaxInt64-growthAllowance)+growthAllowance), toRemote, planned), h), srcInfo.ModTime, ready)
 	r.Close()
 	if err != nil {
-		if kept != "" {
-			if rerr := dst.Rename(context.WithoutCancel(e.ctx), kept, p); rerr != nil {
-				return fmt.Errorf("%w; the replaced file is kept at %s", err, kept)
-			}
-			e.res.Versioned--
+		if kept != "" && !e.putBack(dst, kept, p) {
+			return fmt.Errorf("%w; the replaced file is kept at %s", err, kept)
 		}
 		return err
 	}

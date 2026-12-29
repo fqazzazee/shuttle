@@ -221,6 +221,42 @@ func TestWriteFileSyncFailureLeavesOriginal(t *testing.T) {
 	}
 }
 
+// The last check sees a finished copy, and its refusal leaves no trace.
+func TestWriteFileCheckedAsksBeforeTheRename(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		err   error
+		steps []string
+		want  string
+	}{
+		{"ready", nil, []string{"sync", "close", "ready", "rename"}, "new"},
+		{"refused", errDropped, []string{"sync", "close", "ready"}, "original"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l, dir := newLocal(t)
+			writeOS(t, filepath.Join(dir, "f"), "original")
+			log := &syncLog{Local: l}
+
+			_, err := WriteFileChecked(context.Background(), log, "f", strings.NewReader("new"), time.Now(), func() error {
+				log.steps = append(log.steps, "ready")
+				return tt.err
+			})
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("error = %v, want %v", err, tt.err)
+			}
+			if !slices.Equal(log.steps, tt.steps) {
+				t.Errorf("steps = %v, want %v", log.steps, tt.steps)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != tt.want {
+				t.Errorf("content = %q, want %q", b, tt.want)
+			}
+			if got := listOS(t, dir); !slices.Equal(got, []string{"f"}) {
+				t.Errorf("directory holds %v, want only f", got)
+			}
+		})
+	}
+}
+
 // The cost of a flushed copy, on the file system of $TMPDIR: point it at a
 // real disk, since a tmpfs flush costs nothing.
 func BenchmarkWriteFile(b *testing.B) {

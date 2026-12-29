@@ -71,6 +71,21 @@ func (e *executor) keepVersion(f fsys.FS, p string) (string, error) {
 	return name, nil
 }
 
+// putBack returns the version at kept to p, after the copy that was to replace
+// it failed, and reports whether it did. A file that has taken the name since
+// is newer than the version, so then the version stays where it is.
+func (e *executor) putBack(f fsys.FS, kept, p string) bool {
+	ctx := context.WithoutCancel(e.ctx)
+	if _, err := f.Stat(ctx, p); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err := f.Rename(ctx, kept, p); err != nil {
+		return false
+	}
+	e.res.Versioned--
+	return true
+}
+
 // version is one kept version found in a versions folder.
 type version struct {
 	path     string    // where it is, under VersionsDir
