@@ -3,6 +3,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -69,5 +70,96 @@ func TestRawText(t *testing.T) {
 	}
 	if RowOf("metered") == nil || RowOf("nothing") != nil {
 		t.Error("RowOf")
+	}
+}
+
+// A list comes back from its text as it was, whatever its items hold;
+// ordinary items are typed plain.
+func TestListText(t *testing.T) {
+	r := RowOf("ignore")
+	for _, tc := range []struct {
+		list []any
+		text string
+	}{
+		{[]any{}, "none"},
+		{[]any{"*.tmp", "node_modules/"}, "*.tmp, node_modules/"},
+		{[]any{"Report, final.pdf", "*.tmp"}, `"Report, final.pdf", *.tmp`},
+		{[]any{"none"}, `"none"`},
+		{[]any{"*.tmp", "none", "x, *"}, `*.tmp, "none", "x, *"`},
+		{[]any{" lead", "trail ", "\tboth\t"}, "\" lead\", \"trail \", \"\tboth\t\""},
+		{[]any{""}, `""`},
+		{[]any{",", ",,"}, `",", ",,"`},
+		{[]any{`"quoted"`, `5" disk`, `5", 3"`}, `"""quoted""", 5" disk, "5"", 3"""`},
+		{[]any{`\#hash`, `a\, b\`}, `\#hash, "a\, b\"`},
+	} {
+		text := RawText(tc.list)
+		if text != tc.text {
+			t.Errorf("RawText(%q) = %s, want %s", tc.list, text, tc.text)
+		}
+		want := make([]string, 0, len(tc.list))
+		for _, x := range tc.list {
+			want = append(want, x.(string))
+		}
+		if got, err := typed(r, text); err != nil || !slices.Equal(got.([]string), want) {
+			t.Errorf("typed(%s) = %q, %v; want %q", text, got, err, want)
+		}
+	}
+
+	for text, want := range map[string][]string{
+		" *.tmp ,, build/, ":     {"*.tmp", "build/"},
+		` "a, b" , c`:            {"a, b", "c"},
+		`"a, b",`:                {"a, b"},
+		`say "hi", bye`:          {`say "hi"`, "bye"},
+		`"plain", node_modules/`: {"plain", "node_modules/"},
+	} {
+		if got, err := typed(r, text); err != nil || !slices.Equal(got.([]string), want) {
+			t.Errorf("typed(%s) = %q, %v; want %q", text, got, err, want)
+		}
+	}
+	// Half a quote is refused, not guessed at: a guess could ignore
+	// everything.
+	for text, want := range map[string]string{
+		`"x, *`:      `ignore has a quote that is not closed: "x, *`,
+		`a, "b" c`:   `ignore needs a comma after "b"`,
+		`a, "x, *"b`: `ignore needs a comma after "x, *"`,
+	} {
+		if got, err := typed(r, text); err == nil || err.Error() != want {
+			t.Errorf("typed(%s) = %q, %v; want the error %s", text, got, err, want)
+		}
+	}
+}
+
+// A row whose text is as the file has it is left as written there: a list
+// over several lines with its comments, a group in a section of its own.
+func TestWriteRowsLeavesUnchanged(t *testing.T) {
+	const in = `[profiles.p]
+mode = "push"
+ignore = [ # by hand
+    'Report, final.pdf', # share only
+    "x, *",
+]
+
+[profiles.p.versioning]
+kind = "trash" # for now
+`
+	doc, err := ParseDoc([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := RawTable([]byte(in), "profiles", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := func(key string) string {
+		if key == "mode" {
+			return "pull"
+		}
+		return RawText(Lookup(raw, key))
+	}
+	if err := WriteRows(doc, []string{"profiles", "p"}, value, func(string) string { return "" }); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(doc.Bytes()), strings.Replace(in, `"push"`, `"pull"`, 1); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

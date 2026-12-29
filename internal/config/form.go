@@ -48,14 +48,54 @@ func whenIs(key, what string, values ...string) func(func(string) string) string
 }
 
 // ListItems splits a list as typed: "realtime, schedule"; "none" is empty.
+// Of one that does not read, such as with half a quote, still being typed,
+// it is what comes before that.
 func ListItems(text string) []string {
-	var items []string
-	for _, x := range strings.Split(text, ",") {
-		if x = strings.TrimSpace(x); x != "" && x != "none" {
-			items = append(items, x)
+	items, _ := splitList(text)
+	return slices.DeleteFunc(items, func(x string) bool { return x == "none" })
+}
+
+// splitList is the items of a list as typed, with commas between. An item in
+// double quotes is taken whole, commas and spaces and all, "" in it being
+// one quote: a backslash stays what it is to an ignore pattern.
+func splitList(text string) ([]string, error) {
+	items := []string{}
+	for text = strings.TrimSpace(text); text != ""; text = strings.TrimSpace(text) {
+		if text[0] != '"' {
+			var x string
+			x, text, _ = strings.Cut(text, ",")
+			if x = strings.TrimSpace(x); x != "" {
+				items = append(items, x)
+			}
+			continue
 		}
+		end := 1
+		for end < len(text) && (text[end] != '"' || strings.HasPrefix(text[end+1:], `"`)) {
+			if text[end] == '"' {
+				end++
+			}
+			end++
+		}
+		if end >= len(text) {
+			return items, fmt.Errorf("has a quote that is not closed: %s", text)
+		}
+		rest := strings.TrimSpace(text[end+1:])
+		if rest != "" && rest[0] != ',' {
+			return items, fmt.Errorf("needs a comma after %s", text[:end+1])
+		}
+		items = append(items, strings.ReplaceAll(text[1:end], `""`, `"`))
+		text = strings.TrimPrefix(rest, ",")
 	}
-	return items
+	return items, nil
+}
+
+// listItem is x as typed in a list: in quotes when it would not read back
+// as itself without them.
+func listItem(x string) string {
+	if x != "" && x != "none" && x[0] != '"' && !strings.Contains(x, ",") && strings.TrimSpace(x) == x {
+		return x
+	}
+	return `"` + strings.ReplaceAll(x, `"`, `""`) + `"`
 }
 
 // defaults are the built-in values the dependencies between settings look
@@ -106,7 +146,7 @@ var Rows = []Row{
 		Needs: whenIs("versioning.kind", "with simple versions", "simple")},
 	{Key: "versioning.size_cap", Label: "Size cap", Default: "none", Hint: "the most the versions may take, e.g. 10GB",
 		Needs: whenIs("versioning.kind", "while versions are kept", "trash", "simple", "staggered")},
-	{Key: "ignore", Label: "Ignore", List: true, Default: "nothing", Hint: "patterns, e.g. *.tmp, node_modules/"},
+	{Key: "ignore", Label: "Ignore", List: true, Default: "nothing", Hint: `patterns, e.g. *.tmp, node_modules/; one with a comma in quotes: "a, b.pdf"`},
 	{Key: "metered", Label: "Metered", Choices: []string{"pause", "run"}, Default: "pause",
 		Hint: "on a metered connection, such as a phone's hotspot: wait for another, or run anyway"},
 	{Key: "bandwidth.up", Label: "Upload", Default: "unlimited", Hint: "e.g. 20MB/s"},
@@ -139,7 +179,7 @@ func Lookup(raw map[string]any, key string) any {
 }
 
 // RawText is a raw value as typed: lists joined with commas ("none" for an
-// empty one), bools as on and off.
+// empty one), bools as on and off. typed reads it back as it was.
 func RawText(v any) string {
 	switch v := v.(type) {
 	case nil:
@@ -152,7 +192,7 @@ func RawText(v any) string {
 		}
 		parts := make([]string, 0, len(v))
 		for _, x := range v {
-			parts = append(parts, fmt.Sprint(x))
+			parts = append(parts, listItem(fmt.Sprint(x)))
 		}
 		return strings.Join(parts, ", ")
 	}
@@ -162,11 +202,27 @@ func RawText(v any) string {
 // WriteRows writes settings into table, the text of each from value: each
 // one set is written, each one not set, or off (greyed out: off says why),
 // is removed; versioning, bandwidth and notify as one inline table each.
+// What the table has already is left as written, a list's lines and comments
+// too: saving one setting is not to touch another.
 func WriteRows(d *Doc, table []string, value, off func(key string) string) error {
+	own, err := RawTable(d.data, table...)
+	if err != nil {
+		return err
+	}
+	written := func(key string) bool {
+		text := value(key)
+		if off(key) != "" {
+			text = ""
+		}
+		return text == RawText(Lookup(own, key))
+	}
 	// The plain settings first, then each group once, in that order: a new
 	// table reads as it always has.
 	var groups []string
 	for _, s := range Rows {
+		if written(s.Key) {
+			continue
+		}
 		if group, _, inGroup := strings.Cut(s.Key, "."); inGroup {
 			if !slices.Contains(groups, group) {
 				groups = append(groups, group)
@@ -240,14 +296,12 @@ var ErrNoSetting = errors.New("no such setting")
 func typed(r *Row, text string) (any, error) {
 	switch {
 	case r.List:
-		items := []string{} // "none" is an empty list: no triggers, nothing ignored
-		if text == "none" {
-			return items, nil
+		if text == "none" { // an empty list: no triggers, nothing ignored
+			return []string{}, nil
 		}
-		for _, x := range strings.Split(text, ",") {
-			if x = strings.TrimSpace(x); x != "" {
-				items = append(items, x)
-			}
+		items, err := splitList(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s %w", strings.ToLower(r.Label), err)
 		}
 		return items, nil
 	case r.Number:

@@ -1042,6 +1042,30 @@ func TestProfileEditor(t *testing.T) {
 	}
 }
 
+// A copied profile ignores what the one copied does, a pattern with a comma
+// in it included, and the one copied stays as written.
+func TestDuplicateProfileKeepsLists(t *testing.T) {
+	f := newFixture(t)
+	const list = `ignore = ["Report, final.pdf", "none", "x, *"]` + "\n"
+	doc := mustRead(t, f.opts.ConfigPath) + "\n[profiles.phone]\nmode = \"push\"\n" + list
+	if err := os.WriteFile(f.opts.ConfigPath, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := f.start(t)
+	if err := m.SetProfileSetting("phone", "metered", "run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DuplicateProfile("phone", "copy"); err != nil {
+		t.Fatal(err)
+	}
+	got := mustRead(t, f.opts.ConfigPath)
+	for _, name := range []string{"phone", "copy"} {
+		if want := "[profiles." + name + "]\nmode = \"push\"\n" + list + "metered = \"run\"\n"; !strings.Contains(got, want) {
+			t.Errorf("no\n%s\nin:\n%s", want, got)
+		}
+	}
+}
+
 // The wizard's listing of a share: folders first, into a folder, and again
 // once the open share has stopped working.
 func TestBrowse(t *testing.T) {
