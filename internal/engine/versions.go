@@ -24,13 +24,23 @@ const versionTimeLayout = "20060102-150405"
 
 // Staggered versioning keeps every version for the first hour, then one per
 // hour for a day, one per day for 30 days, and one per week after that.
+//
+// bucket names the hour, day or week a version was made in. It comes from the
+// version's own time and not its age, or a version would move from bucket to
+// bucket as it ages and push out the one already there. It is the local time in
+// the version's name, so a day is the user's day, and a computer that changes
+// timezone still puts every version in the bucket it had. Weeks start on Monday.
 var staggeredSteps = []struct {
-	until, every time.Duration
+	until  time.Duration
+	bucket func(time.Time) string // nil keeps every version
 }{
-	{time.Hour, 0},
-	{24 * time.Hour, time.Hour},
-	{30 * 24 * time.Hour, 24 * time.Hour},
-	{1<<63 - 1, 7 * 24 * time.Hour},
+	{time.Hour, nil},
+	{24 * time.Hour, func(t time.Time) string { return t.Format("2006010215") }},
+	{30 * 24 * time.Hour, func(t time.Time) string { return t.Format("20060102") }},
+	{1<<63 - 1, func(t time.Time) string {
+		year, week := t.ISOWeek()
+		return fmt.Sprintf("%d-W%d", year, week)
+	}},
 }
 
 // versionPath is where the version of p replaced at t is kept:
@@ -146,7 +156,15 @@ func expired(v config.Versioning, versions []version, now time.Time) []version {
 	for _, group := range byOriginal {
 		// Newest first.
 		slices.SortFunc(group, func(a, b version) int { return b.at.Compare(a.at) })
-		seen := map[[2]int64]bool{}
+		if v.Kind == config.VersioningStaggered {
+			// Oldest first, so the first version in a bucket is the one that
+			// stays: the file as it was when that hour, day or week began. It is
+			// also the first to age into the bucket, so no later one replaces it,
+			// and the first of a week is the first of its day and hour too, so
+			// it is still there when the weeks are thinned.
+			slices.Reverse(group)
+		}
+		seen := map[string]bool{} // each step's buckets are written differently
 		for i, x := range group {
 			age := now.Sub(x.at)
 			gone := false
@@ -160,11 +178,10 @@ func expired(v config.Versioning, versions []version, now time.Time) []version {
 					gone = true
 					break
 				}
-				for step, s := range staggeredSteps {
+				for _, s := range staggeredSteps {
 					if age < s.until {
-						if s.every > 0 {
-							// One version per interval: the newest one in it.
-							bucket := [2]int64{int64(step), int64(age / s.every)}
+						if s.bucket != nil {
+							bucket := s.bucket(x.at)
 							gone = seen[bucket]
 							seen[bucket] = true
 						}
