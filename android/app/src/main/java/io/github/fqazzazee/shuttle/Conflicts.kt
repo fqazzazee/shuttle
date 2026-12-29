@@ -12,11 +12,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -78,7 +85,8 @@ data class HeldDeletions(val shuttle: String, val count: Int) {
 
 /**
  * The Conflicts tab: what waits for the user, and how to settle each, then deletions the guard held
- * back, to allow. resolve and allow run off the main thread.
+ * back, to allow. What replaces a copy or lets files be deleted is asked about first, as in the TUI.
+ * resolve and allow run off the main thread.
  */
 @Composable
 fun ConflictsScreen(
@@ -88,6 +96,9 @@ fun ConflictsScreen(
     resolve: (ConflictItem, Keep) -> Unit,
     allow: (HeldDeletions) -> Unit,
 ) {
+    // What is asked about, as it was when tapped, whatever the statuses say by the answer or after a rotation.
+    var replacing by rememberSaveable(stateSaver = ReplacingSaver) { mutableStateOf<Pair<ConflictItem, Keep>?>(null) }
+    var allowing by rememberSaveable(stateSaver = AllowingSaver) { mutableStateOf<HeldDeletions?>(null) }
     Column(
         Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -95,13 +106,67 @@ fun ConflictsScreen(
         Text(stringResource(R.string.tab_conflicts), style = MaterialTheme.typography.headlineMedium)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (items.isEmpty() && held.isEmpty()) Text(stringResource(R.string.conflicts_none))
-        for (c in items) ConflictCard(c, resolve)
-        for (h in held) HeldCard(h, allow)
+        for (c in items) {
+            // Keeping both loses nothing: no need to ask.
+            ConflictCard(c) { k -> if (k == Keep.BOTH) resolve(c, k) else replacing = c to k }
+        }
+        for (h in held) HeldCard(h) { allowing = h }
+    }
+    replacing?.let { (c, k) ->
+        val phones = k == Keep.LOCAL
+        ConfirmDialog(
+            stringResource(if (phones) R.string.keep_local_ask else R.string.keep_remote_ask, c.shuttle, c.path),
+            stringResource(if (phones) R.string.keep_local_replace else R.string.keep_remote_replace),
+            { replacing = null; resolve(c, k) },
+        ) { replacing = null }
+    }
+    allowing?.let { h ->
+        ConfirmDialog(
+            pluralStringResource(R.plurals.held_deletions_ask, h.count, h.shuttle, h.count), stringResource(R.string.delete),
+            { allowing = null; allow(h) },
+        ) { allowing = null }
     }
 }
 
+// Saved as the platform's own types, not as these classes: a release's shrinker renames them, and
+// what one version saved, the next may be given.
+private val ReplacingSaver = listSaver<Pair<ConflictItem, Keep>?, Any?>(
+    save = { asked ->
+        asked?.let { (c, k) -> listOf(k.choice, c.shuttle, c.path, c.reason) + saved(c.local) + saved(c.remote) } ?: emptyList()
+    },
+    restore = { l ->
+        Keep.entries.firstOrNull { it.choice == l[0] }?.let { k ->
+            ConflictItem(l[1] as String, l[2] as String, l[3] as String, copyOf(l.subList(4, 7)), copyOf(l.subList(7, 10))) to k
+        }
+    },
+)
+
+private val AllowingSaver = listSaver<HeldDeletions?, Any>(
+    save = { h -> h?.let { listOf(it.shuttle, it.count) } ?: emptyList() },
+    restore = { HeldDeletions(it[0] as String, it[1] as Int) },
+)
+
+private fun saved(copy: Copy?) = listOf(copy?.folder, copy?.size, copy?.modified)
+
+private fun copyOf(l: List<Any?>) = (l[0] as Boolean?)?.let { Copy(it, l[1] as Long, l[2] as Instant) }
+
+/** Asks before what cannot be taken back; its yes is in the error colour, so that it is not tapped as a plain OK. */
 @Composable
-private fun HeldCard(h: HeldDeletions, allow: (HeldDeletions) -> Unit) {
+private fun ConfirmDialog(question: String, yes: String, onYes: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        text = { Text(question) },
+        confirmButton = {
+            TextButton(onClick = onYes, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text(yes)
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.add_cancel)) } },
+    )
+}
+
+@Composable
+private fun HeldCard(h: HeldDeletions, allow: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -110,7 +175,7 @@ private fun HeldCard(h: HeldDeletions, allow: (HeldDeletions) -> Unit) {
             )
             Text(stringResource(R.string.held_deletions_why), style = MaterialTheme.typography.bodyMedium)
             androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { allow(h) }) { Text(stringResource(R.string.held_deletions_allow)) }
+                TextButton(onClick = allow) { Text(stringResource(R.string.held_deletions_allow)) }
             }
         }
     }
@@ -118,7 +183,7 @@ private fun HeldCard(h: HeldDeletions, allow: (HeldDeletions) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
-private fun ConflictCard(c: ConflictItem, resolve: (ConflictItem, Keep) -> Unit) {
+private fun ConflictCard(c: ConflictItem, choose: (Keep) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(c.path, style = MaterialTheme.typography.titleMedium)
@@ -130,7 +195,7 @@ private fun ConflictCard(c: ConflictItem, resolve: (ConflictItem, Keep) -> Unit)
             }
             // Wraps whole buttons onto a new line rather than a label onto two.
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                for (k in c.choices) TextButton(onClick = { resolve(c, k) }) { Text(stringResource(k.label), maxLines = 1) }
+                for (k in c.choices) TextButton(onClick = { choose(k) }) { Text(stringResource(k.label), maxLines = 1) }
             }
         }
     }
