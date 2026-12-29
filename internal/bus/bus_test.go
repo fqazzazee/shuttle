@@ -5,9 +5,11 @@
 package bus
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,7 +71,7 @@ func newFixture(t *testing.T, mode, extra string) *fixture {
 	})
 	<-d.Ready()
 	f.serveConn = f.connect()
-	go func() { serveDone <- Serve(ctx, f.serveConn, d) }()
+	go func() { serveDone <- Serve(ctx, f.serveConn, d, slog.New(slog.DiscardHandler)) }()
 	f.d, f.c = d, NewClient(f.connect())
 	f.waitForName()
 	return f
@@ -272,7 +274,7 @@ func TestAllowDeletionsOverTheBus(t *testing.T) {
 
 func TestSecondDaemonCannotTakeTheName(t *testing.T) {
 	f := newFixture(t, "push", "")
-	if err := Serve(ctx(t), f.connect(), f.d); !errors.Is(err, ErrNameTaken) {
+	if err := Serve(ctx(t), f.connect(), f.d, slog.New(slog.DiscardHandler)); !errors.Is(err, ErrNameTaken) {
 		t.Errorf("second Serve = %v, want ErrNameTaken", err)
 	}
 }
@@ -321,6 +323,25 @@ func TestClosedBusDoesNotStopTheDaemon(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.mount, "a.txt")); err != nil {
 		t.Error("the run did not push")
+	}
+}
+
+// A signal that cannot be sent is logged, but not again for every change
+// that follows.
+func TestFailedSignalIsLoggedOnce(t *testing.T) {
+	var log bytes.Buffer
+	conn := dbustest.Bus(t)()
+	s := &server{conn: conn, log: slog.New(slog.NewTextHandler(&log, nil))}
+	s.emit("ShuttleRemoved", "s")
+	if log.Len() != 0 {
+		t.Errorf("logged %q for a signal that was sent", log.String())
+	}
+	conn.Close()
+	for range 3 {
+		s.emit("ShuttleRemoved", "s")
+	}
+	if c := strings.Count(log.String(), "signal=ShuttleRemoved"); c != 1 {
+		t.Errorf("logged the failure %d times, want once:\n%s", c, log.String())
 	}
 }
 
@@ -460,6 +481,130 @@ func TestStatusRoundTrip(t *testing.T) {
 	}
 	if got := decode("s", encode(&st)); !reflect.DeepEqual(got, st) {
 		t.Errorf("round trip:\n got %+v\nwant %+v", got, st)
+	}
+}
+
+// D-Bus carries only valid UTF-8, and file names need not be: one bad name
+// must cost neither its own shuttle's status nor the others'.
+func TestNamesThatAreNotUTF8CrossTheBus(t *testing.T) {
+	const bad, shown = "caf\xe9", "caf\ufffd"
+	folder, idle := t.TempDir(), t.TempDir()
+	f := newFixture(t, "sync", fmt.Sprintf(`[shares.b]
+type = "path"
+path = %q
+[shuttles.folder]
+mode = "push"
+local = %q
+remote = "b:"
+[shares.c]
+type = "path"
+path = %q
+[shuttles.idle]
+mode = "push"
+local = %q
+remote = "c:"`, t.TempDir(), folder, t.TempDir(), idle))
+	write(t, f.local, bad, "x") // refused by the run: in Errors
+	if err := os.Mkdir(filepath.Join(folder, bad), 0o755); err != nil {
+		t.Fatal(err) // stops the run: in Error
+	}
+	changes, err := f.c.Changes(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(from string, st *daemon.Status) {
+		t.Helper()
+		switch st.Name {
+		case "s":
+			if len(st.Errors) != 1 || st.Errors[0].Path != shown || !strings.Contains(st.Errors[0].Reason, shown) {
+				t.Errorf("%s: errors = %+v, want one at %q", from, st.Errors, shown)
+			}
+		case "folder":
+			if !strings.Contains(st.Error, shown) {
+				t.Errorf("%s: error = %q, want it to name %q", from, st.Error, shown)
+			}
+		case "idle":
+			if st.State != daemon.StateIdle || st.Error != "" {
+				t.Errorf("%s: %+v, want it idle", from, st)
+			}
+		}
+	}
+	for _, name := range []string{"s", "folder"} {
+		if err := f.c.SyncNow(ctx(t), name); err != nil {
+			t.Fatal(err)
+		}
+		st := f.waitFor(changes, "the change signal of "+name, func(st *daemon.Status) bool { return st.Name == name && ran(st) })
+		check("ShuttleChanged", &st)
+	}
+	all, err := f.c.Shuttles(ctx(t))
+	if err != nil || len(all) != 3 {
+		t.Fatalf("Shuttles = %+v, %v; want all three", all, err)
+	}
+	for i := range all {
+		check("ListShuttles", &all[i])
+	}
+}
+
+// A conflict held at such a name is announced, too.
+func TestConflictAtANameThatIsNotUTF8(t *testing.T) {
+	f := newFixture(t, "sync", "")
+	conn := f.connect()
+	if err := conn.AddMatchSignal(dbus.WithMatchInterface(Interface), dbus.WithMatchMember("ConflictRaised")); err != nil {
+		t.Fatal(err)
+	}
+	sigs := make(chan *dbus.Signal, 8)
+	conn.Signal(sigs)
+	changes, err := f.c.Changes(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{conn: f.connect(), d: f.d, log: slog.New(slog.DiscardHandler), held: map[string]map[string]bool{}}
+	s.changed(&daemon.Status{Name: "s", LastRun: time.Now(), Conflicts: []engine.Issue{
+		{Path: "a\xffb", Reason: "differs only in case from A\xffb", Outcome: "held"}}})
+	st := f.waitFor(changes, "the change signal", func(st *daemon.Status) bool { return len(st.Conflicts) > 0 })
+	if c := st.Conflicts[0]; c.Path != "a\ufffdb" || c.Outcome != "held" {
+		t.Errorf("conflict = %+v", c)
+	}
+	select {
+	case sig := <-sigs:
+		if want := []any{"s", "a\ufffdb", "differs only in case from A\ufffdb"}; !reflect.DeepEqual(sig.Body, want) {
+			t.Errorf("ConflictRaised%q, want %q", sig.Body, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no ConflictRaised signal")
+	}
+}
+
+// Every text in a status that can carry a file name or a server's words is
+// one the bus takes.
+func TestStatusTextIsValidUTF8(t *testing.T) {
+	status := func(s string) *daemon.Status {
+		is := []engine.Issue{{Path: s, Reason: s, Outcome: s}}
+		return &daemon.Status{Note: s, Error: s, Conflicts: is, Errors: is, Progress: daemon.Progress{Path: s}}
+	}
+	conn := dbustest.Bus(t)()
+	if err := conn.Emit(Path, Interface+".ShuttleChanged", "s", encode(status("a\xffb"))); err != nil {
+		t.Errorf("Emit = %v", err)
+	}
+	if got, want := encode(status("a\xffb")), encode(status("a\ufffdb")); !reflect.DeepEqual(got, want) {
+		t.Errorf("encode:\n got %v\nwant %v", got, want)
+	}
+}
+
+// An error naming such a file still arrives as itself.
+func TestErrorTextIsValidUTF8(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		name string
+	}{
+		{errors.New("a\xffb: denied"), errFailed},
+		{fmt.Errorf("a\xffb: %w", daemon.ErrUnknownShuttle), errUnknownShuttle},
+		{fmt.Errorf("a\xffb: %w", daemon.ErrDisabled), errDisabled},
+		{fmt.Errorf("a\xffb: %w", daemon.ErrConfig), errConfig},
+	} {
+		got := busErr(tt.err)
+		if want := strings.Replace(tt.err.Error(), "\xff", "\ufffd", 1); got.Name != tt.name || got.Body[0] != want {
+			t.Errorf("busErr(%q) = %s %q, want %s %q", tt.err, got.Name, got.Body, tt.name, want)
+		}
 	}
 }
 

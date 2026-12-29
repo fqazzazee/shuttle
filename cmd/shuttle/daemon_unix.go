@@ -77,7 +77,7 @@ func runDaemon(ctx context.Context, stderr io.Writer) error {
 	case <-d.Ready():
 	}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- bus.Serve(ctx, conn, d) }()
+	go func() { serveErr <- bus.Serve(ctx, conn, d, log) }()
 	log.Info("serving D-Bus", "name", bus.Name)
 
 	// Whichever ends first ends the other: a daemon nobody can reach, or a

@@ -135,7 +135,9 @@ func (s *sender) call(ctx context.Context, e *daemon.Event) error {
 		s.markup = &has
 	}
 	m := message(e)
-	body := m.Body
+	// File names and servers' error texts can hold any bytes, and D-Bus
+	// refuses a string that is not UTF-8: the user would hear nothing.
+	summary, body := strings.ToValidUTF8(m.Summary, "\uFFFD"), strings.ToValidUTF8(m.Body, "\uFFFD")
 	if *s.markup {
 		// File names come from the share: never let them read as markup.
 		body = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(body)
@@ -151,7 +153,7 @@ func (s *sender) call(ctx context.Context, e *daemon.Event) error {
 	}
 	var id uint32
 	err := s.obj.CallWithContext(ctx, busName+".Notify", 0,
-		appName, s.ids[m.Key], m.icon, m.Summary, body, actions, hints, int32(-1)).Store(&id)
+		appName, s.ids[m.Key], m.icon, summary, body, actions, hints, int32(-1)).Store(&id)
 	if err != nil {
 		return err
 	}
