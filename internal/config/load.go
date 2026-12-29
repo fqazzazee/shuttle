@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -545,39 +546,44 @@ func (p *parser) checkSettings(at string, s *Settings) {
 // checkOverlaps rejects shuttles whose folders nest inside each other on the
 // same side: two shuttles syncing the same files would fight over them.
 func (p *parser) checkOverlaps(cfg *Config) {
-	type side struct{ shuttle, key, path string }
+	// where is what a side's folders are compared within, "" for this
+	// computer; path is the folder there, folded as names are compared
+	// there; shown is the folder as the user knows it.
+	type side struct{ shuttle, where, host, path, shown string }
+	local := func(shuttle, dir string) side {
+		s := side{shuttle: shuttle, path: dir, shown: dir}
+		// On Windows, C:\Data is c:\data.
+		if fold := fsys.OSNames.Fold; fold != nil {
+			s.path = fold(dir)
+		}
+		return s
+	}
 	var sides []side
 	for i := range cfg.Shuttles {
 		s := &cfg.Shuttles[i]
-		sides = append(sides, side{s.Name, "local:", s.Local})
+		sides = append(sides, local(s.Name, s.Local))
 		share := cfg.Shares[s.Share]
 		if share.Type == SharePath {
 			// A mounted share is a local path too, and can overlap a local folder.
-			sides = append(sides, side{s.Name, "local:", filepath.Join(share.Path, filepath.FromSlash(s.Remote))})
+			sides = append(sides, local(s.Name, filepath.Join(share.Path, filepath.FromSlash(s.Remote))))
 		} else {
-			remote := "/" + s.Remote
-			if s.Remote == "." {
-				remote = "/"
-			}
-			sides = append(sides, side{s.Name, "share " + s.Share + ":", remote})
+			where, dir := onServer(&share, s.Remote)
+			sides = append(sides, side{s.Name, where, share.Host, dir, s.Share + ":" + path.Join("/", s.Remote)})
 		}
 	}
 	reported := map[[2]string]bool{}
 	for i, a := range sides {
 		for _, b := range sides[i+1:] {
-			if a.key != b.key {
+			if a.where != b.where {
 				continue
 			}
-			// A share's paths are compared as written; local ones as this OS
-			// compares names (on Windows, C:\Data is c:\data).
-			ap, bp, sep := a.path, b.path, "/"
-			if a.key == "local:" {
+			sep, both := "/", ""
+			if a.where == "" {
 				sep = string(filepath.Separator)
-				if fold := fsys.OSNames.Fold; fold != nil {
-					ap, bp = fold(ap), fold(bp)
-				}
+			} else if a.host != "" {
+				both = ", both on " + a.host
 			}
-			if !nested(ap, bp, sep) {
+			if !nested(a.path, b.path, sep) {
 				continue
 			}
 			pair := [2]string{a.shuttle, b.shuttle}
@@ -586,12 +592,30 @@ func (p *parser) checkOverlaps(cfg *Config) {
 			}
 			reported[pair] = true
 			if a.shuttle == b.shuttle {
-				p.errorf("shuttles.%s: local and remote folders overlap (%s, %s)", a.shuttle, a.path, b.path)
+				p.errorf("shuttles.%s: local and remote folders overlap (%s, %s)", a.shuttle, a.shown, b.shown)
 			} else {
-				p.errorf("shuttles.%s and shuttles.%s: folders overlap (%s, %s)", a.shuttle, b.shuttle, a.path, b.path)
+				p.errorf("shuttles.%s and shuttles.%s: folders overlap (%s, %s%s): each can replace or delete the other's files; "+
+					"point one at another folder, or remove it", a.shuttle, b.shuttle, a.shown, b.shown, both)
 			}
 		}
 	}
+}
+
+// onServer is a share's folder as its server sees it, whatever the config
+// calls the share: where the folder's path starts, and that path, the same
+// for every way of writing it. The user is left out: two users reach the
+// same files.
+func onServer(s *Share, remote string) (where, dir string) {
+	switch {
+	case s.Type == ShareSMB && s.Host != "" && s.Share != "":
+		// SMB names are case-insensitive, the share's too.
+		return "smb://" + s.Server() + "/" + fsys.SimpleFold(s.Share), fsys.SimpleFold(path.Join("/", remote))
+	case s.Type == ShareNFS3 && s.Host != "" && s.Export != "":
+		// One export can hold another, so the path is the server's own.
+		return "nfs://" + s.Server(), path.Join("/", s.Export, remote)
+	}
+	// An invalid share, reported already: only itself.
+	return "share " + s.Name, path.Join("/", remote)
 }
 
 // nested reports whether a and b are the same path or one contains the other,

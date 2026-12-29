@@ -4,6 +4,7 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -158,6 +159,23 @@ type = "smb"
 host = "nas.example"
 share = "home"
 `
+
+// The README's config, put together from its parts, loads.
+func TestReadmeConfig(t *testing.T) {
+	unixPaths(t)
+	data, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc strings.Builder
+	for _, part := range strings.Split(string(data), "```toml\n")[1:] {
+		block, _, _ := strings.Cut(part, "```")
+		doc.WriteString(block)
+	}
+	if cfg := parse(t, doc.String()); len(cfg.Shuttles) == 0 {
+		t.Error("no shuttles in the README's config")
+	}
+}
 
 func TestDefaults(t *testing.T) {
 	unixPaths(t)
@@ -523,6 +541,98 @@ mode = "push"
 local = "/data/photos-old"
 remote = "nas:/photos-old"
 `)
+}
+
+// Two shuttles on one folder of a server are refused whatever the config
+// calls the share and however the folder is written, as the server sees
+// them: each would replace and delete the other's files.
+func TestRemotesOverlapByServer(t *testing.T) {
+	unixPaths(t)
+	smb := func(name, host, share, more string) string {
+		return fmt.Sprintf("[shares.%s]\ntype = \"smb\"\nhost = %q\nshare = %q\n%s\n", name, host, share, more)
+	}
+	nfs := func(name, host, export, more string) string {
+		return fmt.Sprintf("[shares.%s]\ntype = \"nfs3\"\nhost = %q\nexport = %q\n%s\n", name, host, export, more)
+	}
+	nas := smb("nas", "nas.example", "home", "")
+	vol := nfs("vol", "nas.example", "/volume1", "")
+	for _, tt := range []struct {
+		name, shares, a, b string
+		refused            bool
+	}{
+		{"smb: folders apart in case", nas, "nas:/docs", "nas:/Docs", true},
+		{"smb: a folder inside one apart in case", nas, "nas:/docs/me", "nas:/DOCS", true},
+		{"smb: apart in case outside ASCII", nas, "nas:/Übung", "nas:/übung", true},
+		{"smb: names the server keeps apart", nas, "nas:/straße", "nas:/STRASSE", false},
+		{"smb: the share's top and a folder in it", nas + smb("too", "nas.example", "HOME", ""), "nas:/", "too:/docs", true},
+		{"smb: siblings", nas, "nas:/docs", "nas:/Docs-old", false},
+		{"smb: two names for one share", nas + smb("too", "nas.example", "home", ""), "nas:/docs", "too:/docs", true},
+		{"smb: two names, other folders", nas + smb("too", "nas.example", "home", ""), "nas:/docs", "too:/photos", false},
+		{"smb: the host's case", nas + smb("too", "NAS.Example", "home", ""), "nas:/docs", "too:/docs", true},
+		{"smb: the share's case", nas + smb("too", "nas.example", "Home", ""), "nas:/docs", "too:/docs", true},
+		{"smb: the default port spelled out", nas + smb("too", "nas.example", "home", "port = 445"), "nas:/docs", "too:/docs", true},
+		{"smb: another port", nas + smb("too", "nas.example", "home", "port = 1445"), "nas:/docs", "too:/docs", false},
+		{"smb: another user", nas + smb("too", "nas.example", "home", "user = \"guest\"\ndomain = \"CORP\""), "nas:/docs", "too:/docs", true},
+		{"smb: another share", nas + smb("too", "nas.example", "backup", ""), "nas:/docs", "too:/docs", false},
+		{"smb: another host", nas + smb("too", "nas2.example", "home", ""), "nas:/docs", "too:/docs", false},
+
+		{"nfs: folders apart in case", vol, "vol:/docs", "vol:/Docs", false},
+		{"nfs: exports apart in case", vol + nfs("too", "nas.example", "/Volume1", ""), "vol:/docs", "too:/docs", false},
+		{"nfs: two names for one export", vol + nfs("too", "NAS.example", "/volume1/", "port = 2049"), "vol:/docs", "too:/docs", true},
+		{"nfs: an export inside another", vol + nfs("home", "nas.example", "/volume1/home", ""), "vol:/home/docs", "home:/docs", true},
+		{"nfs: an export inside another's folder", vol + nfs("home", "nas.example", "/volume1/home", ""), "vol:/home", "home:/docs", true},
+		{"nfs: an export of the whole server", vol + nfs("all", "nas.example", "/", ""), "vol:/docs", "all:/", true},
+		{"nfs: an export beside the other's folder", vol + nfs("home", "nas.example", "/volume1/home", ""), "vol:/docs", "home:/docs", false},
+		{"nfs: another port", vol + nfs("too", "nas.example", "/volume1", "port = 3049"), "vol:/docs", "too:/docs", false},
+		{"nfs: another user", vol + nfs("too", "nas.example", "/volume1", "uid = 0\ngid = 0"), "vol:/docs", "too:/docs", true},
+		{"nfs: another mount port", vol + nfs("too", "nas.example", "/volume1", "mount_port = 892"), "vol:/docs", "too:/docs", true},
+
+		{"smb and nfs", nas + vol, "nas:/docs", "vol:/docs", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := fmt.Sprintf("%s[shuttles.a]\nmode = \"push\"\nlocal = \"/a\"\nremote = %q\n[shuttles.b]\nmode = \"push\"\nlocal = \"/b\"\nremote = %q\n", tt.shares, tt.a, tt.b)
+			_, err := Parse([]byte(doc), home)
+			if !tt.refused {
+				if err != nil {
+					t.Errorf("%s and %s: %v, want them accepted", tt.a, tt.b, err)
+				}
+				return
+			}
+			// The whole message: it is all the user has to find the two by.
+			want := fmt.Sprintf("shuttles.a and shuttles.b: folders overlap (%s, %s, both on nas.example): "+
+				"each can replace or delete the other's files; point one at another folder, or remove it", tt.a, tt.b)
+			if err == nil || err.Error() != want {
+				t.Errorf("error: %v\nwant:  %s", err, want)
+			}
+		})
+	}
+}
+
+// Shares with their server missing are not one server.
+func TestInvalidSharesDoNotOverlap(t *testing.T) {
+	unixPaths(t)
+	_, err := Parse([]byte(`
+[shares.x]
+type = "smb"
+share = "home"
+
+[shares.y]
+type = "smb"
+share = "home"
+
+[shuttles.a]
+mode = "push"
+local = "/a"
+remote = "x:/docs"
+
+[shuttles.b]
+mode = "push"
+local = "/b"
+remote = "y:/docs"
+`), home)
+	if err == nil || strings.Contains(err.Error(), "overlap") {
+		t.Errorf("error: %v, want the missing hosts alone", err)
+	}
 }
 
 // Local folders nest by the OS's separator ("\" on Windows), a share's by "/".

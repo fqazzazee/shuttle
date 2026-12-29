@@ -10,6 +10,9 @@
 package config
 
 import (
+	"cmp"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -179,6 +182,18 @@ type Share struct {
 	// UID and GID are who an nfs3 server takes shuttle to be (AUTH_SYS);
 	// nil means the user running shuttle.
 	UID, GID *uint32
+}
+
+// Server is where an smb or nfs3 share's server listens, as host:port. It is
+// one text however the config spells it: the host in lower case, and the
+// protocol's port when none is set. An nfs3 share without a port asks the
+// server for it, and one that answers with another port is not known here.
+func (s *Share) Server() string {
+	port := 445
+	if s.Type == ShareNFS3 {
+		port = 2049
+	}
+	return fmt.Sprintf("%s:%d", strings.ToLower(s.Host), cmp.Or(s.Port, port))
 }
 
 // Shuttle is one folder pair with its resolved settings.

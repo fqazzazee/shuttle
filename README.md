@@ -310,6 +310,16 @@ Under `[global]` are `bandwidth` and `terminal`. A share has `type` (`smb`, `nfs
 `host` and `port`; `share`, `user` and `domain` for SMB; `export`, `mount_port`, `uid` and `gid`
 for NFSv3; and `path` for a mounted folder.
 
+Two shuttles cannot sync the same folder, or one inside the other's, on this computer or on a
+server: each could replace or delete the other's files. A config with two such shuttles does not
+load, and the error names both. On a server, what counts is the folder there, not what the config
+calls it: the same `host`, `port` and `share` under two share names is one place, whichever user
+each connects as, even if the server gives each user a folder of their own there. An SMB server
+ignores case, so `nas:/docs` and `nas:/Docs` are one folder; on NFS they are two, and an `export`
+inside another is part of it. shuttle cannot tell that two SMB shares hold the same folder, or that
+a server reached by two names, addresses or ports, over both SMB and NFS, or through a mounted
+folder, is the same one: keep those apart yourself.
+
 ### What a run can replace or delete
 
 On its first run, or after it or its share is pointed at other folders, a shuttle has no history

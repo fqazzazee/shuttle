@@ -115,6 +115,30 @@ func TestPairOf(t *testing.T) {
 	}
 }
 
+// A shuttle's state keeps its pair as this text: written any other way, every
+// shuttle would start afresh after an upgrade.
+func TestPairOfIsStored(t *testing.T) {
+	uid, gid := uint32(1000), uint32(100)
+	cfg := &config.Config{Shares: map[string]config.Share{
+		"smb":     {Type: config.ShareSMB, Host: "NAS.example", Share: "Home", User: "User", Domain: "CORP"},
+		"smbport": {Type: config.ShareSMB, Host: "nas.example", Port: 1445, Share: "home"},
+		"nfs":     {Type: config.ShareNFS3, Host: "NAS.example", Export: "/Volume1", UID: &uid, GID: &gid},
+		"nfsport": {Type: config.ShareNFS3, Host: "nas.example", Port: 3049, Export: "/e/", UID: &uid, GID: &gid},
+		"path":    {Type: config.SharePath, Path: "/mnt/NAS"},
+	}}
+	for share, want := range map[string]string{
+		"smb":     "/d\nsmb://corp;user@nas.example:445/home\nDocs",
+		"smbport": "/d\nsmb://;@nas.example:1445/home\nDocs",
+		"nfs":     "/d\nnfs://1000:100@nas.example:2049/Volume1\nDocs",
+		"nfsport": "/d\nnfs://1000:100@nas.example:3049/e/\nDocs",
+		"path":    "/d\npath:/mnt/NAS\nDocs",
+	} {
+		if got := pairOf(cfg, &config.Shuttle{Local: "/d", Share: share, Remote: "Docs"}); got != want {
+			t.Errorf("%s: pairOf = %q, want %q", share, got, want)
+		}
+	}
+}
+
 func TestPairOfNFS(t *testing.T) {
 	me, mine := uint32(os.Getuid()), uint32(os.Getgid()) //nolint:gosec // test IDs
 	if runtime.GOOS == "windows" {
