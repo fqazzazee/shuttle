@@ -61,10 +61,10 @@ func (e *executor) keepVersion(f fsys.FS, p string) (string, error) {
 		}
 		name = withSuffix(base, "-"+strconv.Itoa(n))
 	}
-	if err := f.MkdirAll(e.ctx, path.Dir(name)); err != nil {
+	if err := e.mkdirAll(f, path.Dir(name)); err != nil {
 		return "", err
 	}
-	if err := f.Rename(e.ctx, p, name); err != nil {
+	if err := e.rename(e.ctx, f, p, name); err != nil {
 		return "", err
 	}
 	e.res.Versioned++
@@ -79,7 +79,7 @@ func (e *executor) putBack(f fsys.FS, kept, p string) bool {
 	if _, err := f.Stat(ctx, p); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	if err := f.Rename(ctx, kept, p); err != nil {
+	if err := e.rename(ctx, f, kept, p); err != nil {
 		return false
 	}
 	e.res.Versioned--

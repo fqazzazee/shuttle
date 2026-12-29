@@ -10,8 +10,8 @@
 //   - Every action re-checks the paths it touches just before acting; anything
 //     that changed since the scan is skipped and left for the next run.
 //   - State records are written only after the change they describe is done
-//     (see package state), and only for copies whose source did not change
-//     while being read.
+//     and on disk (see package state), and only for copies whose source did
+//     not change while being read.
 //
 // This package must stay free of desktop-specific imports; see the
 // portability rule in SPEC.md.

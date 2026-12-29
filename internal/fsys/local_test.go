@@ -240,6 +240,50 @@ func TestLocalMkdirAllAndChtimes(t *testing.T) {
 	}
 }
 
+func TestLocalSyncDir(t *testing.T) {
+	l, dir := newLocal(t)
+	writeOS(t, osPath(dir, "a/b/f"), "x")
+	ctx := context.Background()
+	for _, name := range []string{".", "a", "a/b"} {
+		if err := l.SyncDir(ctx, name); err != nil {
+			t.Errorf("SyncDir(%s): %v", name, err)
+		}
+	}
+	if err := l.SyncDir(ctx, "../x"); !errors.Is(err, ErrInvalidPath) {
+		t.Errorf("SyncDir(../x) error = %v, want ErrInvalidPath", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // no folder is ever opened there
+	}
+	if err := l.SyncDir(ctx, "missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("SyncDir(missing) error = %v, want fs.ErrNotExist", err)
+	}
+}
+
+// Not every file system can flush a folder, and a sync into one that cannot
+// still has to work. /proc is one: its folders answer EINVAL.
+func TestLocalSyncDirUnsupported(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs /proc")
+	}
+	f, err := os.Open("/proc/self")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer f.Close()
+	if err := f.Sync(); err == nil {
+		t.Skip("/proc/self can be flushed here")
+	}
+	l, err := OpenLocal("/proc/self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.SyncDir(context.Background(), "."); err != nil {
+		t.Errorf("SyncDir = %v, want nil where folders cannot be flushed", err)
+	}
+}
+
 func TestLocalCancelledContext(t *testing.T) {
 	l, dir := newLocal(t)
 	writeOS(t, filepath.Join(dir, "f"), "x")

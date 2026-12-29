@@ -102,7 +102,7 @@ func (e *executor) keepBoth(a *Action) error {
 			return err
 		}
 	}
-	if err := loserFS.Rename(e.ctx, a.Path, saved); err != nil {
+	if err := e.rename(e.ctx, loserFS, a.Path, saved); err != nil {
 		return err
 	}
 	e.settled(a, "kept both: the "+label(loserName)+" copy is now "+saved)

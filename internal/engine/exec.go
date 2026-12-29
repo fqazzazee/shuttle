@@ -31,8 +31,15 @@ type executor struct {
 	res       *Result
 	now       func() time.Time
 	pending   []func(*state.Tx) error
+	unsynced  map[folder]bool // to flush before pending is committed
 	lastFlush time.Time
 	own       Limits // this shuttle's bandwidth limits
+}
+
+// folder is a directory on one side.
+type folder struct {
+	fs   fsys.DirSyncer
+	name string
 }
 
 func (e *executor) run(actions []Action) error {
@@ -120,7 +127,7 @@ func (e *executor) mkdir(a *Action, toRemote bool) error {
 	if _, err := e.unchanged(dst, a.Path, dstInfo); err != nil {
 		return err
 	}
-	if err := dst.MkdirAll(e.ctx, a.Path); err != nil {
+	if err := e.mkdirAll(dst, a.Path); err != nil {
 		return err
 	}
 	made, err := dst.Stat(e.ctx, a.Path)
@@ -158,7 +165,7 @@ func (e *executor) copyFile(p string, toRemote bool, srcInfo, dstInfo *fsys.File
 		return err
 	}
 	if dir := path.Dir(p); dir != "." {
-		if err := dst.MkdirAll(e.ctx, dir); err != nil {
+		if err := e.mkdirAll(dst, dir); err != nil {
 			return err
 		}
 	}
@@ -191,6 +198,7 @@ func (e *executor) copyFile(p string, toRemote bool, srcInfo, dstInfo *fsys.File
 		}
 		return err
 	}
+	e.touched(dst, path.Dir(p))
 	if toRemote {
 		e.res.BytesToRemote += n
 	} else {
@@ -405,6 +413,66 @@ func (e *executor) record(p string, l, r *fsys.FileInfo, sum []byte) {
 	e.pending = append(e.pending, func(tx *state.Tx) error { return tx.Put(rec) })
 }
 
+// touched notes that a name in dir on f changed, for syncFolders.
+func (e *executor) touched(f fsys.FS, dir string) {
+	s, ok := f.(fsys.DirSyncer)
+	if !ok {
+		return
+	}
+	if e.unsynced == nil {
+		e.unsynced = map[folder]bool{}
+	}
+	e.unsynced[folder{s, dir}] = true
+}
+
+// mkdirAll makes dir and its missing parents on f.
+func (e *executor) mkdirAll(f fsys.FS, dir string) error {
+	var above []string // the folders that get a new one in them
+	if _, ok := f.(fsys.DirSyncer); ok {
+		for d := dir; d != "."; d = path.Dir(d) {
+			if _, err := f.Stat(e.ctx, d); err == nil {
+				break
+			}
+			above = append(above, path.Dir(d))
+		}
+	}
+	if err := f.MkdirAll(e.ctx, dir); err != nil {
+		return err
+	}
+	for _, d := range above {
+		e.touched(f, d)
+	}
+	return nil
+}
+
+// rename renames on f a file that is already on disk there.
+func (e *executor) rename(ctx context.Context, f fsys.FS, oldname, newname string) error {
+	if err := f.Rename(ctx, oldname, newname); err != nil {
+		return err
+	}
+	e.touched(f, path.Dir(oldname))
+	e.touched(f, path.Dir(newname))
+	return nil
+}
+
+// syncFolders flushes every folder a name changed in, each once however many
+// files landed in it.
+func (e *executor) syncFolders() error {
+	// A cancelled run still records what it did.
+	ctx := context.WithoutCancel(e.ctx)
+	for d := range e.unsynced {
+		// A folder deleted since has no names left to lose.
+		if err := d.fs.SyncDir(ctx, d.name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("flush folder %s to disk: %w", d.name, err)
+		}
+		delete(e.unsynced, d)
+	}
+	return nil
+}
+
+// flush commits the pending records. A record on disk whose rename is not
+// would read as a deletion or an edit on that side after a power cut, and the
+// next run would carry it to the other one, so the folders go first.
 func (e *executor) flush() error {
 	e.lastFlush = e.now()
 	if len(e.pending) == 0 {
@@ -412,6 +480,9 @@ func (e *executor) flush() error {
 	}
 	pending := e.pending
 	e.pending = nil
+	if err := e.syncFolders(); err != nil {
+		return err
+	}
 	return e.o.State.Update(func(tx *state.Tx) error {
 		for _, f := range pending {
 			if err := f(tx); err != nil {
