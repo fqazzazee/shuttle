@@ -310,6 +310,7 @@ func (m *model) saveWizard() tea.Cmd {
 	}
 	remote, local := share+":"+w.dirs[0], w.dirs[1]
 	include, exclude := w.local.selection()
+	saved := "saved the shuttle " + name
 	save := func() tea.Cmd {
 		w.busy = "saving…"
 		path, home, before, f := m.o.Config, m.o.Home, m.cfgData, w.settings
@@ -347,7 +348,7 @@ func (m *model) saveWizard() tea.Cmd {
 				}
 				return f.apply(d, table)
 			})
-			return savedMsg{text: "saved the shuttle " + name, err: err, wizard: true, shuttle: name}
+			return savedMsg{text: saved, err: err, wizard: true, shuttle: name}
 		}
 	}
 	moved := w.was != nil && (w.was.Share != share || cleanSlash(w.was.Remote) != w.dirs[0] || w.was.Local != local)
@@ -361,6 +362,12 @@ func (m *model) saveWizard() tea.Cmd {
 		return nil
 	}
 	if _, err := os.Stat(local); errors.Is(err, os.ErrNotExist) {
+		if w.was != nil && w.was.Local == local {
+			// Never create it: a missing folder is often an unmounted drive, and
+			// syncing an empty stand-in would read as everything deleted.
+			saved += ", but its local folder is not there now (is the drive mounted?): " + present.Plain(local)
+			return then()
+		}
 		m.ask("There is no folder "+present.Plain(local)+" here. Create it?", func() tea.Cmd {
 			if err := os.MkdirAll(local, 0o755); err != nil { //nolint:gosec // a folder the user chose, theirs to read
 				w.result, w.failed = err.Error(), true
