@@ -83,6 +83,9 @@ var (
 	// ErrHeldChanged means the deletions the guard holds are not the ones
 	// the user was asked about.
 	ErrHeldChanged = errors.New("the held deletions have changed: sync the shuttle and check them again")
+	// ErrConflictChanged means the shuttle holds no conflict at that path, or
+	// its copies are not the ones the user was shown.
+	ErrConflictChanged = errors.New("the conflict has changed: sync the shuttle and look at it again")
 	// ErrConfig means the config file is missing or invalid: running again
 	// will not help until the user fixes it.
 	ErrConfig = errors.New("config")
@@ -367,12 +370,17 @@ func Overall(all []Status, pausedAll bool, configErr string) State {
 }
 
 // Resolve settles a held conflict of the named shuttle the way the user
-// chose, then syncs the shuttle. It waits for a run in progress to end.
+// chose, then syncs the shuttle. It waits for a run in progress to end. If
+// the shuttle holds no conflict at path, or a copy is no longer the one its
+// status showed when the user chose, it returns ErrConflictChanged.
 func (d *Daemon) Resolve(ctx context.Context, name, path string, choice engine.Choice) error {
 	r, err := d.runner(name)
 	if err != nil {
 		return err
 	}
+	// Before waiting: the run in progress may hold the conflict again with an
+	// edit the user has not seen.
+	shown := r.heldConflict(path)
 	if err := func() error {
 		r.runMu.Lock()
 		defer r.runMu.Unlock()
@@ -380,13 +388,20 @@ func (d *Daemon) Resolve(ctx context.Context, name, path string, choice engine.C
 		if r.db == nil {
 			return fmt.Errorf("%q: %w", name, ErrRestarting)
 		}
+		if shown == nil || r.heldConflict(path) == nil {
+			return fmt.Errorf("%q: %w", name, ErrConflictChanged)
+		}
 		local, remote, err := r.open(ctx)
 		if err != nil {
 			return err
 		}
 		defer local.Close()
 		defer remote.Close()
-		if err := engine.Resolve(ctx, r.options(local, remote), path, choice); err != nil {
+		err = engine.Resolve(ctx, r.options(local, remote), shown, choice)
+		if errors.Is(err, engine.ErrChanged) {
+			return fmt.Errorf("%q: %w", name, ErrConflictChanged)
+		}
+		if err != nil {
 			return err
 		}
 		r.addActivity(activity.KindConflict, path, "resolved: "+resolvedText(choice, d.o.Here))

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -291,6 +292,40 @@ func TestResolveFails(t *testing.T) {
 	press(t, m, "b") // and it can be tried again
 	if len(f.took()) != 2 {
 		t.Errorf("calls = %q", f.took())
+	}
+}
+
+// A run can find another edit while the question is open. The yes is about
+// the copies it was asked about, so nothing is replaced on the strength of it.
+func TestAnswerAboutCopiesThatChanged(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*engine.Issue)
+		sent   int
+	}{
+		{"the same copies again", func(c *engine.Issue) { c.Local, c.Remote = file(5, older), file(15, newer) }, 1},
+		{"edited here", func(c *engine.Issue) { c.Local = file(7, now) }, 0},
+		{"edited on the share", func(c *engine.Issue) { c.Remote = file(15, now) }, 0},
+		{"gone on the share", func(c *engine.Issue) { c.Remote = nil }, 0},
+		{"settled", func(c *engine.Issue) { c.Outcome = "kept both: ..." }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := conflicted()
+			m := start(t, f, 160, 16)
+			press(t, m, "2", "down", "r") // a.jpg
+			st := f.shuttles[1]
+			st.Conflicts = slices.Clone(st.Conflicts)
+			tc.change(&st.Conflicts[0])
+			f.set(func(f *fake) { f.shuttles[1] = st })
+			run(t, m, m.refresh())
+			press(t, m, "y")
+			if got := f.took(); len(got) != tc.sent {
+				t.Errorf("calls = %q, want %d", got, tc.sent)
+			}
+			if s := screen(m); tc.sent == 0 && (!strings.Contains(s, "a.jpg changed") || len(m.resolving) != 0) {
+				t.Errorf("resolving %v, want it to say a.jpg changed:\n%s", m.resolving, s)
+			}
+		})
 	}
 }
 

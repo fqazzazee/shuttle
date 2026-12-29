@@ -157,7 +157,7 @@ func TestResolveRefusesKeepBothOnAOneWayClash(t *testing.T) {
 			write(t, h.remoteDir, "notes/inside.txt", "in a folder", t0)
 			wantLocal, wantRemote := listing(t, h.localDir), listing(t, h.remoteDir)
 
-			if err := Resolve(context.Background(), &h.opts, "notes", KeepBoth); err == nil {
+			if err := Resolve(context.Background(), &h.opts, heldAt(t, h, "notes"), KeepBoth); err == nil {
 				t.Error("keep-both on a one-way clash should be refused")
 			}
 			if got := listing(t, h.localDir); got != wantLocal {

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,6 +31,19 @@ func conflicted(t *testing.T, policy config.ConflictPolicy, localTime, remoteTim
 	write(t, h.localDir, "a.txt", "local edit", localTime)
 	write(t, h.remoteDir, "a.txt", "remote edit", remoteTime)
 	return h
+}
+
+// heldAt runs h and returns the conflict it holds at p.
+func heldAt(t *testing.T, h *harness, p string) *Issue {
+	t.Helper()
+	res := h.run()
+	for _, c := range res.Conflicts {
+		if c.Path == p && c.Outcome == "held" {
+			return &c
+		}
+	}
+	t.Fatalf("conflicts = %+v, want %s held", res.Conflicts, p)
+	return nil
 }
 
 func TestKeepBothNewerKeepsTheName(t *testing.T) {
@@ -109,7 +123,7 @@ func TestAskHoldsTheShuttle(t *testing.T) {
 		}
 	}
 
-	if err := Resolve(context.Background(), &h.opts, "a.txt", KeepLocal); err != nil {
+	if err := Resolve(context.Background(), &h.opts, heldAt(t, h, "a.txt"), KeepLocal); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := read(t, h.remoteDir, "a.txt"); got != "local edit" {
@@ -128,7 +142,7 @@ func TestResolveChoices(t *testing.T) {
 	ctx := context.Background()
 	t.Run("keep-remote", func(t *testing.T) {
 		h := conflicted(t, config.ConflictAsk, t1, t1)
-		if err := Resolve(ctx, &h.opts, "a.txt", KeepRemote); err != nil {
+		if err := Resolve(ctx, &h.opts, heldAt(t, h, "a.txt"), KeepRemote); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := read(t, h.localDir, "a.txt"); got != "remote edit" {
@@ -140,7 +154,7 @@ func TestResolveChoices(t *testing.T) {
 	})
 	t.Run("keep-both", func(t *testing.T) {
 		h := conflicted(t, config.ConflictAsk, t1, t1)
-		if err := Resolve(ctx, &h.opts, "a.txt", KeepBoth); err != nil {
+		if err := Resolve(ctx, &h.opts, heldAt(t, h, "a.txt"), KeepBoth); err != nil {
 			t.Fatal(err)
 		}
 		if got := listing(t, h.localDir); got != listing(t, h.remoteDir) || !strings.Contains(got, "sync-conflict") {
@@ -149,11 +163,14 @@ func TestResolveChoices(t *testing.T) {
 	})
 	t.Run("bad input", func(t *testing.T) {
 		h := conflicted(t, config.ConflictAsk, t1, t1)
+		held := heldAt(t, h, "a.txt")
 		for _, tc := range []struct {
 			p      string
 			choice Choice
 		}{{"a.txt", "keep-neither"}, {"../a.txt", KeepLocal}, {"missing", KeepLocal}} {
-			if err := Resolve(ctx, &h.opts, tc.p, tc.choice); err == nil {
+			c := *held
+			c.Path = tc.p
+			if err := Resolve(ctx, &h.opts, &c, tc.choice); err == nil {
 				t.Errorf("Resolve(%q, %q) succeeded", tc.p, tc.choice)
 			}
 		}
@@ -161,6 +178,31 @@ func TestResolveChoices(t *testing.T) {
 			t.Errorf("a failed Resolve changed the remote file to %q", got)
 		}
 	})
+}
+
+// The user chose between the two copies as held: one that is another by now
+// is left alone, whichever way they chose.
+func TestResolveLeavesAChangedCopy(t *testing.T) {
+	for _, side := range []string{"local", "remote"} {
+		for _, choice := range []Choice{KeepLocal, KeepRemote, KeepBoth} {
+			t.Run(side+" "+string(choice), func(t *testing.T) {
+				h := conflicted(t, config.ConflictAsk, t1, t1)
+				held := heldAt(t, h, "a.txt")
+				write(t, map[string]string{"local": h.localDir, "remote": h.remoteDir}[side], "a.txt", "edited again", t1.Add(time.Hour))
+				wantLocal, wantRemote := listing(t, h.localDir), listing(t, h.remoteDir)
+
+				if err := Resolve(context.Background(), &h.opts, held, choice); !errors.Is(err, ErrChanged) {
+					t.Errorf("Resolve = %v, want ErrChanged", err)
+				}
+				if got := listing(t, h.localDir); got != wantLocal {
+					t.Errorf("local = %s, want %s", got, wantLocal)
+				}
+				if got := listing(t, h.remoteDir); got != wantRemote {
+					t.Errorf("remote = %s, want %s", got, wantRemote)
+				}
+			})
+		}
+	}
 }
 
 func TestFileAgainstFolderKeepsBoth(t *testing.T) {
@@ -180,7 +222,7 @@ func TestFileAgainstFolderKeepsBoth(t *testing.T) {
 			t.Errorf("%s = %s\nwant    %s", side, got, want)
 		}
 	}
-	if err := Resolve(context.Background(), &h.opts, "notes", KeepLocal); err == nil {
+	if err := Resolve(context.Background(), &h.opts, &res.Conflicts[0], KeepLocal); err == nil {
 		t.Error("keep-local on a file/folder clash should be refused")
 	}
 }

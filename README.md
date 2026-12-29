@@ -410,7 +410,8 @@ only what you mark, or all but what you mark, and `space` marks a file or folder
 one side shows on the other. The
 Conflicts tab lists what waits for you, with both copies' size and time: keep this computer's
 copy (`l`), the share's (`r`) or both (`b`), and let deletions the guard held back go ahead
-(`a`). The Activity tab shows what the shuttles did lately, newest first, as it happens; `f`
+(`a`). A copy that has changed since it was listed is not replaced: sync the shuttle and choose
+again. The Activity tab shows what the shuttles did lately, newest first, as it happens; `f`
 shows one shuttle at a time. The Shares tab adds (`n`), edits (`e`), tests (`t`) and deletes
 (`x`) shares, works with the daemon stopped, and keeps passwords in the keyring, never in the
 config file. An edit that takes a share's shuttles to other files asks first, saying what each
