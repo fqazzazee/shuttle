@@ -3,7 +3,8 @@
 // The preferences' pages (extension/settingsPage.js), built on the headless
 // shell's display against the running daemon, and used as a user would:
 // open a shuttle, choose a value, type one, type one the config refuses,
-// and set them back, reading config.toml after each.
+// type while the config is loaded again, and set them back, reading
+// config.toml after each.
 //
 //     gjs -m test/extension/prefs.js <config.toml> [<screenshot.png>]
 //
@@ -99,6 +100,55 @@ await until('the refused value cleared from the entry', () => down.entry.text ==
 if (config() !== before)
     fail('a refused value changed config.toml');
 
+// Typing while the config is loaded again, here for a change to another row:
+// the text stays as typed, and all of it is saved on leaving the entry. The
+// guard, as a 0 left of "10" would turn it off; it applies with mirror.
+const guard = row('deletion_guard');
+await daemon.setShuttleSetting('docs', 'deletions', 'mirror');
+await until('the guard applies', () => guard.sensitive);
+const reload = async value => {
+    await daemon.setShuttleSetting('docs', 'bandwidth.up', value);
+    await until(`bandwidth.up shows ${value}`, () => up.entry.text === value);
+};
+guard.entry.grab_focus();
+if (!(guard.entry.get_state_flags() & Gtk.StateFlags.FOCUS_WITHIN))
+    fail('the guard\'s entry did not take the focus');
+guard.entry.text = '1';
+await reload('2MB/s');
+if (guard.entry.text !== '1')
+    fail(`the config loaded again after typing 1: the entry has "${guard.entry.text}"`);
+guard.entry.text += '0';
+up.entry.grab_focus();
+await until('deletion_guard = 10 in docs', () => docs().includes('deletion_guard = 10\n'));
+await until('the guard as on disk', () => find(guard, w => w instanceof Gtk.Button).visible);
+
+// Not typed in yet: the entry follows the config, and loading the same text
+// keeps the selection, which the first key replaces.
+guard.entry.grab_focus();
+guard.entry.select_region(0, -1);
+await reload('3MB/s');
+const [selected, from, to] = guard.entry.get_selection_bounds();
+if (!selected || from !== 0 || to !== 2)
+    fail(`the config loaded again: ${from} to ${to} of "${guard.entry.text}" selected, want all of it`);
+await daemon.setShuttleSetting('docs', 'deletion_guard', '20');
+await until('the focused entry shows 20', () => guard.entry.text === '20');
+
+// Refused on Enter, with the focus still there: as on disk again.
+guard.entry.text = 'half';
+guard.entry.emit('activate');
+await until('the refused value gone from the focused entry', () => guard.entry.text === '20');
+
+// Typing in a row that stops applying: it goes grey as on disk, and the text
+// is not saved.
+guard.entry.text = '2';
+await daemon.setShuttleSetting('docs', 'deletions', '');
+await until('the guard greyed', () => !guard.sensitive);
+await tick(500);
+if (guard.entry.text !== '20' || !docs().includes('deletion_guard = 20\n'))
+    fail(`the guard greyed while typing 2: the entry has "${guard.entry.text}"\n${docs()}`);
+await daemon.setShuttleSetting('docs', 'deletion_guard', '');
+await until('deletion_guard gone from docs', () => !docs().includes('deletion_guard'));
+
 // A row that does not apply to a push shuttle is greyed, with why.
 const hold = row('conflict_hold');
 if (hold.sensitive || !hold.subtitle.startsWith('Does not apply'))
@@ -114,5 +164,5 @@ await until('bandwidth back to none of docs\' own', () => !docs().includes('band
 
 window.close();
 daemon.destroy();
-print('preferences: a choice, a typed value, a refused one, a greyed row, and resets: as on disk');
+print('preferences: a choice, a typed value, a refused one, typing during a reload, a greyed row, and resets: as on disk');
 System.exit(0);

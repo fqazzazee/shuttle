@@ -169,8 +169,10 @@ function entryRow(row, set) {
     widget.add_suffix(entry);
     widget.add_suffix(reset);
     let current = row;
+    let shown = ''; // the text last loaded or applied: any other is being typed
     const apply = () => {
-        const text = entry.text.trim();
+        shown = entry.text;
+        const text = shown.trim();
         if (text !== current.value)
             set(current.key, text);
     };
@@ -184,7 +186,15 @@ function entryRow(row, set) {
         widget,
         update(r) {
             current = r;
-            entry.text = r.value;
+            // Leaving the entry saves its text, so a reload must not cut short
+            // what is being typed; a row that stops applying is left by going
+            // grey, and has nothing to save. The same text is not set again:
+            // that would lose the selection, which the next key replaces.
+            if (!focus.contains_focus || entry.text === shown || r.off) {
+                if (entry.text !== r.value)
+                    entry.text = r.value;
+                shown = r.value;
+            }
             entry.placeholder_text = inheritedText(r);
             widget.subtitle = subtitle(r);
             widget.sensitive = !r.off;
