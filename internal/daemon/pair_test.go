@@ -108,6 +108,10 @@ func TestPairOf(t *testing.T) {
 		if got := pairOf(cfg, s) == want; got != tc.same {
 			t.Errorf("%s: same pair = %v, want %v", tc.name, got, tc.same)
 		}
+		was, old := base()
+		if got := SamePair(was, old, cfg, s); got != tc.same {
+			t.Errorf("%s: SamePair = %v, want %v", tc.name, got, tc.same)
+		}
 	}
 }
 

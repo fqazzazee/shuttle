@@ -268,6 +268,7 @@ func TestEditAShare(t *testing.T) {
 	typeIn(t, m, "CORP")
 	send(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}) // to the port, the last field
 	send(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}) // saves
+	press(t, m, "y")                                // docs may see other files
 	if m.form != nil {
 		t.Fatalf("form still open: %s", m.form.result)
 	}
@@ -286,9 +287,134 @@ func TestEditAShare(t *testing.T) {
 	press(t, m, "tab")
 	typeIn(t, m, "~/mnt/nas")
 	send(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	press(t, m, "y")
 	got := configFile(t, m)
 	if !strings.Contains(got, "[shares.nas]\ntype = \"path\"   # the Synology\npath = \"~/mnt/nas\"\n") || strings.Contains(got, "nas.example") {
 		t.Errorf("made a path share:\n%s", got)
+	}
+}
+
+// refill replaces what the share form's field holds, and saves.
+func refill(t *testing.T, m *model, field, text string) {
+	t.Helper()
+	m.form.focusOn(field)
+	for range len(m.form.inputs[field].Value()) {
+		key(t, m, tea.KeyBackspace)
+	}
+	typeIn(t, m, text)
+	ctrl(t, m, 's')
+}
+
+// An edit that takes a share's shuttles to other files asks first, saying
+// what each can delete there; one that leaves them where they are does not.
+func TestEditedShareAsksBeforeMovingShuttles(t *testing.T) {
+	unixPaths(t)
+	doc := strings.Replace(sharesConfig, `mode = "push"`, "mode = \"push\"\ndeletions = \"mirror\"", 1) + `
+[shuttles.notes]
+mode = "sync"
+local = "/home/u/Notes"
+remote = "nas:/notes"
+
+[shuttles.plans]
+mode = "sync"
+local = "/home/u/Plans"
+remote = "nas:/plans"
+`
+	const mirrored = "docs: Files that differ on the share are replaced with this computer's copies, and whatever " +
+		"this computer lacks is deleted from the share"
+	for _, tt := range []struct {
+		name, share, field, text string
+		asks                     bool
+		writes                   string // in the config, once saved
+	}{
+		{"another host", "nas", "host", "nas2.example", true, `host = "nas2.example"`},
+		{"another share on the server", "nas", "share", "archive", true, `share = "archive"`},
+		{"another user", "nas", "user", "other", true, `user = "other"`},
+		{"only the password", "nas", "password", "fake-pw", false, `host = "nas.example"`},
+		{"the default port spelled out", "nas", "port", "445", false, "port = 445"},
+		{"the host's case", "nas", "host", "NAS.example", false, `host = "NAS.example"`},
+		{"a share no shuttle uses", "usb", "path", "/mnt/other", false, `path = "/mnt/other"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, kr, _ := sharesTab(t, doc)
+			kr.pw["smb://user@nas.example/home"] = "old-pw"
+			m.shareSel = tt.share
+			press(t, m, "e")
+			refill(t, m, tt.field, tt.text)
+			if asked := m.question != ""; asked != tt.asks {
+				t.Fatalf("asked %q, want a question: %v", m.question, tt.asks)
+			}
+			if tt.asks {
+				// What deletes comes first, and the same effect is said once.
+				q := framedText(m.questionBox())
+				first, second := strings.Index(q, mirrored), strings.Index(q, "notes, plans: Nothing is deleted; files that differ become conflicts.")
+				if first < 0 || second < first {
+					t.Errorf("the question = %q", q)
+				}
+				press(t, m, "n")
+				if configFile(t, m) != doc || len(kr.pw) != 1 {
+					t.Errorf("saved after a no: %v\n%s", kr.pw, configFile(t, m))
+				}
+				if m.form == nil || m.form.busy != "" {
+					t.Fatal("the form is not back after a no")
+				}
+				ctrl(t, m, 's')
+				press(t, m, "y")
+			}
+			if m.form != nil {
+				t.Fatalf("form still open: %s", m.form.result)
+			}
+			if got := configFile(t, m); !strings.Contains(got, tt.writes) {
+				t.Errorf("not saved:\n%s", got)
+			}
+		})
+	}
+}
+
+// The answer is for the shuttles the question named: a config edited while it
+// waits is not saved over.
+func TestEditedShareAnsweredTooLate(t *testing.T) {
+	unixPaths(t)
+	m, _, _ := sharesTab(t, sharesConfig)
+	press(t, m, "e")
+	refill(t, m, "host", "nas2.example")
+	edited := strings.Replace(sharesConfig, `mode = "push"`, "mode = \"push\"\ndeletions = \"mirror\"", 1)
+	if err := os.WriteFile(m.o.Config, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, m, m.loadConfig())
+	press(t, m, "y")
+	if got := configFile(t, m); got != edited {
+		t.Errorf("saved:\n%s", got)
+	}
+	if m.form == nil || !strings.Contains(m.form.result, "the config file changed meanwhile") {
+		t.Fatalf("no word of the change:\n%s", screen(m))
+	}
+	// Once more, and the question goes by the new config.
+	ctrl(t, m, 's')
+	if !strings.Contains(m.question, "is deleted from the share") {
+		t.Errorf("the question = %q", m.question)
+	}
+}
+
+// A config broken by hand while the form is open, which the edit mends: the
+// question goes by the share the form was opened on.
+func TestEditedShareMendsTheConfig(t *testing.T) {
+	unixPaths(t)
+	m, _, _ := sharesTab(t, sharesConfig)
+	press(t, m, "e")
+	broken := strings.Replace(sharesConfig, "host = \"nas.example\"\n", "", 1)
+	if err := os.WriteFile(m.o.Config, []byte(broken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, m, m.loadConfig())
+	refill(t, m, "host", "nas2.example")
+	if !strings.Contains(m.question, "docs: Files that differ on the share are replaced") {
+		t.Fatalf("the question = %q", m.question)
+	}
+	press(t, m, "y")
+	if got := configFile(t, m); m.form != nil || !strings.Contains(got, `host = "nas2.example"`) {
+		t.Errorf("not saved:\n%s", got)
 	}
 }
 
