@@ -299,7 +299,10 @@ what neither sets takes the default.
   file (default 5); `staggered` thins versions out with age, up to `keep` (default `365d`, `0`
   for no limit). All three take `size_cap`, such as `"10GB"`: past it, the oldest go first. A
   shuttle that sets `versioning` replaces its profile's table entirely.
-- **`ignore`:** a shuttle's list replaces its profile's; `ignore_add` adds to it.
+- **`ignore`:** a shuttle's list replaces its profile's; `ignore_add` adds to it. In a settings
+  form, lists are typed with commas between: `*.tmp, node_modules/`. A pattern with a comma in it
+  goes in double quotes: `"Report, final.pdf", *.tmp`. So does one that starts with a quote, and
+  each quote inside is then typed twice. `none` is an empty list.
 
 Only a shuttle has `profile`, `local`, `remote`, `enabled` (default `true`), `ignore_add`, and
 `include` or `exclude`: exact paths inside its folder, to sync only those or all but those.

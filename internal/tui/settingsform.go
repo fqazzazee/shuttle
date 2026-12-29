@@ -27,7 +27,10 @@ type settingsForm struct {
 	from   string
 	values map[string]string
 	inputs map[string]*textinput.Model // the typed settings, and the name
-	rows   []string                    // the keys, in order; "name" first when new
+	// shown is what each typed setting's input held as the form opened: not
+	// always its value, as an input has no tabs or newlines.
+	shown  map[string]string
+	rows   []string // the keys, in order; "name" first when new
 	focus  int
 	busy   string
 	result string
@@ -54,12 +57,13 @@ func newProfileForm(editing, name string, raw map[string]any) *settingsForm {
 // base, what applies where they are not set.
 func newSettingsForm(kind, editing string, raw, base map[string]any, from string) *settingsForm {
 	f := &settingsForm{kind: kind, editing: editing, base: base, from: from,
-		values: map[string]string{}, inputs: map[string]*textinput.Model{}}
+		values: map[string]string{}, inputs: map[string]*textinput.Model{}, shown: map[string]string{}}
 	for _, s := range config.Rows {
 		f.rows = append(f.rows, s.Key)
 		f.values[s.Key] = config.RawText(config.Lookup(raw, s.Key))
 		if s.Choices == nil {
 			f.inputs[s.Key] = newInput(f.values[s.Key])
+			f.shown[s.Key] = f.inputs[s.Key].Value()
 		}
 	}
 	return f
@@ -159,9 +163,10 @@ func (f *settingsForm) key(msg tea.KeyPressMsg) (cmd tea.Cmd, save bool) {
 	return cmd, false
 }
 
-// value is a row's value as the form holds it.
+// value is a row's value as the form holds it: as written until its input
+// is edited.
 func (f *settingsForm) value(key string) string {
-	if in, ok := f.inputs[key]; ok {
+	if in, ok := f.inputs[key]; ok && in.Value() != f.shown[key] {
 		return strings.TrimSpace(in.Value())
 	}
 	return f.values[key]

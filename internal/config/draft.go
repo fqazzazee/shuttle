@@ -119,6 +119,10 @@ func (d *Draft) Set(data []byte, home, key, text string) error {
 			err = fmt.Errorf("%s does not apply: %s", r.Label, why)
 		}
 	}
+	if err == nil && text != "" {
+		// Check says this too, but not as r's own: about would drop it.
+		_, err = typed(r, text)
+	}
 	if err == nil {
 		err = errors.Join(d.about(split(d.Check(data, home)), r)...)
 	}

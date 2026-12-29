@@ -247,3 +247,62 @@ func TestDraftSaveEdit(t *testing.T) {
 		t.Errorf("an unknown shuttle: %v", err)
 	}
 }
+
+// Saving another setting leaves the ignore list as written, and editing the
+// list keeps the items it had: "Report, final.pdf" is one pattern, not two.
+func TestDraftSaveKeepsLists(t *testing.T) {
+	unixPaths(t)
+	const list = "ignore = [\n    \"Report, final.pdf\", # share only\n    \"none\",\n    \"x, *\",\n]\n"
+	path := filepath.Join(t.TempDir(), "config.toml")
+	data := strings.Replace(rowsConfig, "ignore = [\n    \"*.tmp\",\n    \"build/\",\n]\n", list, 1)
+	if !strings.Contains(data, list) {
+		t.Fatal("no list to replace in rowsConfig")
+	}
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	save := func(key, text string) string {
+		t.Helper()
+		before, err := os.ReadFile(path) //nolint:gosec // the test's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := DraftOf(before, "docs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key == "ignore" {
+			text = d.Settings[key] + text
+		}
+		if err := d.Set(before, "/home/user", key, text); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Save(path, "/home/user"); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.ReadFile(path) //nolint:gosec // the test's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(after)
+	}
+	if got := save("deletion_guard", "30"); !strings.Contains(got, list) || !strings.Contains(got, "deletion_guard = 30") {
+		t.Errorf("the guard set:\n%s", got)
+	}
+	if got := save("ignore", ", *.bak"); !strings.Contains(got, `ignore = ["Report, final.pdf", "none", "x, *", "*.bak"]`) {
+		t.Errorf("a pattern added:\n%s", got)
+	}
+
+	// Half a quote is refused as it is set, and the draft is as it was.
+	d, err := DraftOf([]byte(data), "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := d.Settings["ignore"]
+	if err := d.Set([]byte(data), "/home/user", "ignore", `"x, *`); err == nil || !strings.Contains(err.Error(), "not closed") || d.Settings["ignore"] != was {
+		t.Errorf("half a quote: %v, %q", err, d.Settings["ignore"])
+	}
+	if err := d.Set([]byte(data), "/home/user", "deletion_guard", "half"); err == nil || !strings.Contains(err.Error(), "must be a number") || d.Settings["deletion_guard"] != "20" {
+		t.Errorf("not a number: %v, %q", err, d.Settings["deletion_guard"])
+	}
+}

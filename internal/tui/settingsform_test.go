@@ -142,3 +142,45 @@ func TestMeteredSetting(t *testing.T) {
 		t.Errorf("docs loads with metered %q from %v, want run from its profile", s.Settings.Metered, s.Sources["metered"])
 	}
 }
+
+// Saving another setting leaves the ignore list as written, even an item
+// the input cannot show as it is, such as one with a tab; editing the list
+// keeps the items it had, and a copy of the profile has them too.
+func TestListsAreKept(t *testing.T) {
+	unixPaths(t)
+	const list = "ignore = [\n    \"Report, final.pdf\", # share only\n    \"none\",\n    \"x, *\",\n    \"a\\tb\",\n]\n"
+	doc := strings.Replace(profilesConfig, "mode = \"push\"\n", "mode = \"push\"\n"+list, 1)
+
+	m := profilesTab(t, doc, 40)
+	press(t, m, "down", "e") // spare
+	toRow(t, m, "metered")
+	send(t, m, tea.KeyPressMsg{Code: tea.KeyLeft}) // run
+	ctrl(t, m, 's')
+	if m.settings != nil {
+		t.Fatalf("form still open: %s", m.settings.result)
+	}
+	if got, want := configFile(t, m), strings.Replace(doc, list, list+"metered = \"run\"\n", 1); got != want {
+		t.Errorf("metered set:\n%s\nwant:\n%s", got, want)
+	}
+
+	press(t, m, "c")
+	ctrl(t, m, 's')
+	if m.settings != nil {
+		t.Fatalf("form still open: %s", m.settings.result)
+	}
+	if got := configFile(t, m); !strings.Contains(got, "[profiles.spare-copy]\nmode = \"push\"\nignore = [\"Report, final.pdf\", \"none\", \"x, *\", \"a\\tb\"]\n") {
+		t.Errorf("the copy:\n%s", got)
+	}
+
+	m = profilesTab(t, strings.Replace(doc, "    \"a\\tb\",\n", "", 1), 40)
+	press(t, m, "down", "e")
+	toRow(t, m, "ignore")
+	typeIn(t, m, `, "y, z"`)
+	ctrl(t, m, 's')
+	if m.settings != nil {
+		t.Fatalf("form still open: %s", m.settings.result)
+	}
+	if got := configFile(t, m); !strings.Contains(got, `ignore = ["Report, final.pdf", "none", "x, *", "y, z"]`) {
+		t.Errorf("a pattern added:\n%s", got)
+	}
+}
