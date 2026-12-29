@@ -56,6 +56,14 @@ func TestMatch(t *testing.T) {
 		{`\!important`, "!important", false, true},
 		{"a+b.(1)", "a+b.(1)", false, true},
 		{"a.b", "axb", false, false},
+		// Names outside ASCII.
+		{"Фото/", "Фото", true, true},
+		{"résumé.txt", "docs/résumé.txt", false, true},
+		{"résumé.txt", "docs/resume.txt", false, false},
+		{"/Entwürfe", "Entwürfe", true, true},
+		{"*.über", "a.über", false, true},
+		{"caf?", "café", false, true},
+		{`\étude`, "étude", false, true},
 	}
 	for _, tt := range tests {
 		m, err := Compile([]string{tt.pattern})
@@ -171,6 +179,7 @@ func TestAgreesWithGit(t *testing.T) {
 	patterns := []string{
 		"*.tmp", "~$*", "/build", "docs/drafts", "bin/", "**/cache", "logs/**",
 		"a/**/z", "file[0-9].txt", "*.log", "!keep.log", "secret/keep.log", `\#notes`,
+		"Фото/", "résumé.*",
 	}
 	paths := []struct {
 		p     string
@@ -182,7 +191,8 @@ func TestAgreesWithGit(t *testing.T) {
 		{"logs/a/b.txt", false}, {"logs", true}, {"a/z", false}, {"a/b/c/z", false}, {"xa/b/z", false},
 		{"file7.txt", false}, {"fileX.txt", false}, {"a.log", false}, {"keep.log", false},
 		{"x/keep.log", false}, {"secret/keep.log", false}, {"#notes", false}, {"readme.md", false},
-		{"src/main.go", false},
+		{"src/main.go", false}, {"Фото", true}, {"x/Фото", true}, {"Фото.txt", false}, {"x/résumé.txt", false},
+		{"resume.txt", false},
 	}
 
 	dir := t.TempDir()
