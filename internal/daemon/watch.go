@@ -168,10 +168,13 @@ func (r *runner) realtime(quit <-chan struct{}) {
 	}
 	for {
 		now := r.d.o.Now()
+		// Settling goes by the monotonic clock: a wait this short must not
+		// grow when the wall clock is set back.
+		tick := time.Now()
 		if len(duringRun) > 0 && !r.isRunning() {
 			for _, rel := range duringRun {
 				if !r.ownWrite(rel) {
-					noteChange(now)
+					noteChange(tick)
 					break
 				}
 			}
@@ -193,12 +196,12 @@ func (r *runner) realtime(quit <-chan struct{}) {
 			if limit := first.Add(settleMax); limit.Before(settle) {
 				settle = limit
 			}
-			if !settle.After(now) {
+			if !settle.After(tick) {
 				first, last = time.Time{}, time.Time{}
 				r.trigger()
 				continue
 			}
-			wait = min(wait, settle.Sub(now))
+			wait = min(wait, settle.Sub(tick))
 		}
 
 		select {
@@ -222,7 +225,7 @@ func (r *runner) realtime(quit <-chan struct{}) {
 			case r.isRunning():
 				duringRun = append(duringRun, rel)
 			case !r.ownWrite(rel):
-				noteChange(now)
+				noteChange(tick)
 			}
 		case err, ok := <-watchErrs:
 			if !ok {
@@ -247,7 +250,7 @@ func (r *runner) startOwnWrites() {
 
 func (r *runner) endOwnWrites() {
 	r.mu.Lock()
-	r.ownUntil = r.d.o.Now().Add(ownGrace)
+	r.ownUntil = time.Now().Add(ownGrace) // not the wall clock, as for settling
 	r.mu.Unlock()
 }
 
@@ -275,7 +278,7 @@ func (r *runner) isRunning() bool {
 func (r *runner) ownWrite(rel string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.own == nil || (!r.ownUntil.IsZero() && r.d.o.Now().After(r.ownUntil)) {
+	if r.own == nil || (!r.ownUntil.IsZero() && time.Now().After(r.ownUntil)) {
 		return false
 	}
 	return r.own[rel]

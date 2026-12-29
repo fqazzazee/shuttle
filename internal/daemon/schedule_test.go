@@ -5,6 +5,7 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -139,6 +140,45 @@ interval = "1h"`)
 	})
 	if d := st.NextRun.Sub(st.LastRun); d < 59*time.Minute || d > time.Hour {
 		t.Errorf("next run %v after the last, want about an hour", d)
+	}
+}
+
+// The monotonic clock stands still while the computer is suspended, and Go
+// compares by it alone when both times carry a reading: what an interval or a
+// poll counts from must carry none, or the time asleep is left out. A test
+// cannot suspend the machine, so it checks the reading itself.
+func TestTimeSuspendedCounts(t *testing.T) {
+	// Equal ignores the reading; String ends with it, as m=+0.5.
+	wall := func(at time.Time) bool { return !strings.Contains(at.String(), " m=") }
+	tests := []struct {
+		name, trigger string
+	}{
+		{"interval", `triggers = ["schedule"]
+interval = "1h"`},
+		{"real-time poll", `triggers = ["realtime"]
+poll_interval = "1h"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fast(t)
+			f := newFixture(t, "push", tt.trigger)
+			f.paused = []string{"s"} // triggered, but not run yet
+			f.start()
+			f.waitFor("s", "the run triggered", func(st Status) bool { return st.Pending })
+			if from := f.runnerOf("s").lastAttempt(); !wall(from) {
+				t.Errorf("triggered at %v, want a time off the wall clock alone", from)
+			}
+			if err := f.d.SetPaused("s", false); err != nil {
+				t.Fatal(err)
+			}
+			f.settled("s")
+			if from := f.runnerOf("s").lastAttempt(); !wall(from) {
+				t.Errorf("ran at %v, want a time off the wall clock alone", from)
+			}
+			if next, ok := f.d.NextRuns()["s"]; ok && !wall(next) {
+				t.Errorf("next run %v, want a time off the wall clock alone", next)
+			}
+		})
 	}
 }
 

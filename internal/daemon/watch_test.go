@@ -83,6 +83,25 @@ func TestRealtimePushesALocalChange(t *testing.T) {
 	}
 }
 
+// Settling is a wait of seconds, whatever the wall clock is set to meanwhile.
+// This one stands still, as one set back does until it catches up: a run's
+// writes must still stop counting as its own, and a change must still settle.
+func TestLocalChangesSettleWhateverTheWallClock(t *testing.T) {
+	fast(t)
+	f := newFixture(t, "sync", `triggers = ["realtime"]`)
+	write(t, f.mount, "a.txt", "from the share")
+	clock := &fakeClock{t: time.Now().Round(0)}
+	f.now = clock.now
+	f.start()
+	f.settled("s")
+	quiet()
+	write(t, f.local, "a.txt", "then edited here")
+	f.waitFor("s", "the edit to be pushed", func(Status) bool {
+		got, err := os.ReadFile(filepath.Join(f.mount, "a.txt"))
+		return err == nil && string(got) == "then edited here"
+	})
+}
+
 func TestABurstOfChangesIsOneRun(t *testing.T) {
 	f := realtimeFixture(t, "push", "")
 	before := f.runCount()

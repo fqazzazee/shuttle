@@ -71,7 +71,8 @@ type Options struct {
 	// KeyringTimeout bounds waiting for the keyring, including an unlock
 	// prompt the user has not answered. Zero means two minutes.
 	KeyringTimeout time.Duration
-	// Now returns the current time; nil means time.Now.
+	// Now returns the current time, with no monotonic reading: see wallNow,
+	// which nil means.
 	Now func() time.Time
 }
 
@@ -145,7 +146,7 @@ func New(opts *Options) (*Daemon, error) {
 		o.KeyringTimeout = 2 * time.Minute
 	}
 	if o.Now == nil {
-		o.Now = time.Now
+		o.Now = wallNow
 	}
 	cfg, err := loadConfig(o.Paths.Config)
 	if err != nil {
