@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -591,6 +592,91 @@ func TestDestinationEditedDuringRunIsNotOverwritten(t *testing.T) {
 	h.opts.OnAction = nil
 	if res := h.run(); len(res.Conflicts) != 1 {
 		t.Errorf("conflicts = %+v, want b.txt", res.Conflicts)
+	}
+}
+
+// duringRead is a file system that runs do partway through the first read of
+// the file at path: its start has been read, the rest has not. An error from
+// do is how that read fails.
+type duringRead struct {
+	fsys.FS
+	path string
+	do   func() error
+}
+
+func (d *duringRead) Open(ctx context.Context, name string) (io.ReadCloser, error) {
+	r, err := d.FS.Open(ctx, name)
+	if err != nil || name != d.path || d.do == nil {
+		return r, err
+	}
+	do := d.do
+	d.do = nil // once
+	return &duringReadFile{ReadCloser: r, do: do}, nil
+}
+
+type duringReadFile struct {
+	io.ReadCloser
+	started bool
+	do      func() error
+}
+
+func (f *duringReadFile) Read(p []byte) (int, error) {
+	if !f.started {
+		f.started = true
+		return f.ReadCloser.Read(p[:1])
+	}
+	if f.do != nil {
+		do := f.do
+		f.do = nil
+		if err := do(); err != nil {
+			return 0, err
+		}
+	}
+	return f.ReadCloser.Read(p)
+}
+
+// A transfer can take minutes, and the destination is in use meanwhile: what
+// is saved there while the copy runs must not be replaced by it.
+func TestDestinationChangedDuringCopyIsNotOverwritten(t *testing.T) {
+	for _, toRemote := range []bool{true, false} {
+		for _, kind := range []config.VersioningKind{config.VersioningTrash, config.VersioningNone} {
+			for _, before := range []string{"a file", "nothing"} {
+				t.Run(fmt.Sprintf("to remote %v, versioning %s, over %s", toRemote, kind, before), func(t *testing.T) {
+					h := newHarness(t, config.ModeSync, config.DeletionsAdditive)
+					h.settings.Versioning.Kind = kind
+					src, srcDir, dstDir := &h.opts.Remote, h.remoteDir, h.localDir
+					if toRemote {
+						src, srcDir, dstDir = &h.opts.Local, h.localDir, h.remoteDir
+					}
+					if before == "a file" {
+						write(t, srcDir, "a.txt", "v1", t0)
+						h.run()
+					}
+					write(t, srcDir, "a.txt", "v2", t1)
+					*src = &duringRead{FS: *src, path: "a.txt", do: func() error {
+						write(t, dstDir, "a.txt", "saved meanwhile", t1.Add(time.Minute))
+						return nil
+					}}
+
+					res := h.run()
+					if len(res.Skipped) != 1 || res.Skipped[0].Path != "a.txt" || res.Copied != 0 || res.Versioned != 0 {
+						t.Errorf("result = %+v, want only a.txt skipped", res)
+					}
+					// The listing would show a temp file too.
+					if got := listing(t, dstDir); got != "a.txt=saved meanwhile" {
+						t.Errorf("destination = %s: what was saved during the copy was replaced", got)
+					}
+					if got := versionsListing(t, dstDir); got != "" {
+						t.Errorf("versions = %s, want none: nothing was replaced", got)
+					}
+
+					// No record says the sides agree, so the next run sees both changed.
+					if res := h.run(); len(res.Conflicts) != 1 {
+						t.Errorf("next run: conflicts = %+v, want a.txt", res.Conflicts)
+					}
+				})
+			}
+		}
 	}
 }
 

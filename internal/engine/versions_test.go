@@ -5,7 +5,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -183,8 +182,8 @@ func TestVersioningNone(t *testing.T) {
 	}
 }
 
-// With versioning the old file has moved away by the time the new one is
-// written, and its permissions still have to reach the new one.
+// The old file's permissions have to reach the one that replaces it, whether
+// or not versioning moves the old one away.
 func TestPullKeepsAPrivateFilePrivate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no permission bits to keep")
@@ -244,48 +243,147 @@ func TestPruningRemovesExpiredVersions(t *testing.T) {
 	}
 }
 
-// failingFS fails every new file while fail is set, like a share that drops
-// during a transfer.
-type failingFS struct {
-	fsys.FS
-	fail bool
-}
-
 var errInjected = errors.New("injected write failure")
 
-func (f *failingFS) Create(ctx context.Context, name string) (io.WriteCloser, error) {
-	if f.fail {
-		return nil, errInjected
-	}
-	return f.FS.Create(ctx, name)
-}
-
-func TestFailedCopyPutsTheOldVersionBack(t *testing.T) {
+// Another device syncing the same share would read a missing name as a
+// deletion, so the old file stays at it until the new one is ready.
+func TestReplacedFileStaysInPlaceDuringTheCopy(t *testing.T) {
 	h := newHarness(t, config.ModePush, config.DeletionsAdditive)
+	h.opts.Now = func() time.Time { return versionedAt }
 	write(t, h.localDir, "a.txt", "v1", t0)
 	h.run()
 	write(t, h.localDir, "a.txt", "v2", t1)
 
-	remote := &failingFS{FS: h.opts.Remote, fail: true}
-	h.opts.Remote = remote
-	res, err := Run(context.Background(), &h.opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Errors) != 1 || res.Versioned != 0 {
-		t.Errorf("result = %+v", res)
-	}
-	if got, _ := read(t, h.remoteDir, "a.txt"); got != "v1" {
-		t.Errorf("remote a.txt = %q, want v1 back in place", got)
-	}
-	if got := versionsListing(t, h.remoteDir); got != "" {
-		t.Errorf("remote versions = %s, want the version moved back", got)
-	}
-
-	remote.fail = false
+	copying := false
+	h.opts.Local = &duringRead{FS: h.opts.Local, path: "a.txt", do: func() error {
+		copying = true
+		if got, _ := read(t, h.remoteDir, "a.txt"); got != "v1" {
+			t.Errorf("during the copy, remote a.txt = %q, want v1 still there", got)
+		}
+		if got := versionsListing(t, h.remoteDir); got != "" {
+			t.Errorf("during the copy, remote versions = %s, want none yet", got)
+		}
+		return nil
+	}}
 	h.run()
-	if got, _ := read(t, h.remoteDir, "a.txt"); got != "v2" {
-		t.Errorf("after recovery, remote a.txt = %q", got)
+	if !copying {
+		t.Fatal("a.txt was not copied")
+	}
+	if got := listing(t, h.remoteDir); got != "a.txt=v2" {
+		t.Errorf("remote = %s", got)
+	}
+	if got := versionsListing(t, h.remoteDir); got != "a~20261011-153000.txt=v1" {
+		t.Errorf("remote versions = %s", got)
+	}
+}
+
+func TestCopyFailingPartwayLeavesTheDestination(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		save string // written over the destination before the copy fails
+		want string
+	}{
+		{"untouched", "", "a.txt=v1"},
+		{"saved meanwhile", "theirs", "a.txt=theirs"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, config.ModePush, config.DeletionsAdditive)
+			write(t, h.localDir, "a.txt", "v1", t0)
+			h.run()
+			write(t, h.localDir, "a.txt", "v2", t1)
+
+			h.opts.Local = &duringRead{FS: h.opts.Local, path: "a.txt", do: func() error {
+				if tt.save != "" {
+					write(t, h.remoteDir, "a.txt", tt.save, t1.Add(time.Minute))
+				}
+				return errInjected
+			}}
+			h.opts.Remote = renameWatch{FS: h.opts.Remote, before: func() {
+				t.Error("a copy that failed renamed something on the destination")
+			}}
+			res, err := Run(context.Background(), &h.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Errors) != 1 || res.Versioned != 0 {
+				t.Errorf("result = %+v, want one error and no version", res)
+			}
+			if got := listing(t, h.remoteDir); got != tt.want {
+				t.Errorf("remote = %s, want %s", got, tt.want)
+			}
+			if got := versionsListing(t, h.remoteDir); got != "" {
+				t.Errorf("remote versions = %s, want none", got)
+			}
+		})
+	}
+}
+
+// failingFS fails to rename a finished copy into place, like a share that
+// drops at that moment. onFail, when set, runs first.
+type failingFS struct {
+	fsys.FS
+	onFail func()
+}
+
+func (f failingFS) Rename(ctx context.Context, oldname, newname string) error {
+	if fsys.IsTemp(oldname) {
+		if f.onFail != nil {
+			f.onFail()
+		}
+		return errInjected
+	}
+	return f.FS.Rename(ctx, oldname, newname)
+}
+
+// By the time the last rename fails, the old file is in the versions folder.
+// It goes back, unless something else has taken its name.
+func TestFailedCopyPutsTheOldVersionBack(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		save         string // written at the destination before the rename fails
+		want         string
+		wantVersions string
+	}{
+		{"name still free", "", "a.txt=v1", ""},
+		{"saved meanwhile", "theirs", "a.txt=theirs", "a~20261011-153000.txt=v1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, config.ModePush, config.DeletionsAdditive)
+			h.opts.Now = func() time.Time { return versionedAt }
+			write(t, h.localDir, "a.txt", "v1", t0)
+			h.run()
+			write(t, h.localDir, "a.txt", "v2", t1)
+
+			remote := h.opts.Remote
+			h.opts.Remote = failingFS{FS: remote, onFail: func() {
+				if tt.save != "" {
+					write(t, h.remoteDir, "a.txt", tt.save, t1.Add(time.Minute))
+				}
+			}}
+			res, err := Run(context.Background(), &h.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept := len(strings.Fields(tt.wantVersions))
+			if len(res.Errors) != 1 || res.Versioned != kept {
+				t.Errorf("result = %+v, want one error and %d versions", res, kept)
+			}
+			if kept > 0 && len(res.Errors) == 1 && !strings.Contains(res.Errors[0].Reason, VersionsDir) {
+				t.Errorf("error %q does not say where the replaced file is", res.Errors[0].Reason)
+			}
+			if got := listing(t, h.remoteDir); got != tt.want {
+				t.Errorf("remote = %s, want %s", got, tt.want)
+			}
+			if got := versionsListing(t, h.remoteDir); got != tt.wantVersions {
+				t.Errorf("remote versions = %s, want %s", got, tt.wantVersions)
+			}
+
+			h.opts.Remote = remote
+			h.run()
+			if got, _ := read(t, h.remoteDir, "a.txt"); got != "v2" {
+				t.Errorf("after recovery, remote a.txt = %q", got)
+			}
+		})
 	}
 }
 
