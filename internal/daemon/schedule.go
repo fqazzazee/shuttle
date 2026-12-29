@@ -13,6 +13,11 @@ import (
 // would fire late after the laptop wakes; re-reading the clock catches that.
 var recheckEvery = time.Minute
 
+// wallNow is the time without Go's monotonic reading, which stands still
+// while the computer is suspended. Two times that both carry one are compared
+// by it alone, so an interval would leave out the time spent asleep.
+func wallNow() time.Time { return time.Now().Round(0) }
+
 // nextDue returns when a shuttle with a schedule trigger is next due, given
 // when it last ran (zero: never). ok is false without a schedule.
 //
