@@ -186,26 +186,32 @@ const (
 	KeepBoth   Choice = "keep-both"
 )
 
-// Resolve settles one held conflict at p the way the user chose. Both sides
-// must still be there; whatever is replaced is replaced as in a normal run.
-func Resolve(ctx context.Context, o *Options, p string, choice Choice) error {
+// Resolve settles a held conflict the way the user chose between the two
+// copies in held, as they were shown to the user. A copy that has changed
+// since is left alone, and the error wraps ErrChanged; whatever is replaced
+// is replaced as in a normal run.
+func Resolve(ctx context.Context, o *Options, held *Issue, choice Choice) error {
+	p := held.Path
 	if !fsys.ValidPath(p) || p == "." {
 		return fmt.Errorf("resolve %q: %w", p, fsys.ErrInvalidPath)
 	}
-	e := newExecutor(ctx, o, &Result{})
-	l, err := o.Local.Stat(ctx, p)
-	if err != nil {
-		return err
+	if held.Local == nil || held.Remote == nil {
+		// Names that differ only in case: the side without p may still answer
+		// to it, with the other name's file.
+		return fmt.Errorf("resolve %s: only one side has it: rename it there", p)
 	}
-	r, err := o.Remote.Stat(ctx, p)
-	if err != nil {
-		return err
-	}
-	if o.Settings.Mode != config.ModeSync && l.Kind != r.Kind {
+	mode := o.Settings.Mode
+	if mode != config.ModeSync && held.Local.Kind != held.Remote.Kind {
 		// Keeping both renames the file, which may be on the one-way source.
 		return fmt.Errorf("resolve %s: a file and a folder in a one-way shuttle: rename or remove one of them", p)
 	}
-	a := &Action{Op: OpConflict, Path: p, Local: &l, Remote: &r, Reason: "resolved by the user"}
+	// Keeping both writes to both sides: each gets the copy it lacks.
+	if mode == config.ModePush && choice != KeepLocal || mode == config.ModePull && choice != KeepRemote {
+		return fmt.Errorf("resolve %s: a %s shuttle never writes to its source: only the source's copy can be kept", p, mode)
+	}
+	e := newExecutor(ctx, o, &Result{})
+	a := &Action{Op: OpConflict, Path: p, Local: held.Local, Remote: held.Remote, Reason: "resolved by the user"}
+	var err error
 	switch choice {
 	case KeepLocal:
 		err = e.overwrite(a, true)

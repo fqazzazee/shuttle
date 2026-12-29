@@ -398,6 +398,70 @@ func newPhoneHarness(t *testing.T, mode config.Mode, deletions config.DeletionMo
 	return h
 }
 
+// Two names on the share that the phone sees as one are held in a push or
+// pull too, and one of them can be on both sides. Only the choice that
+// writes to the destination is taken: a one-way source is never written to.
+func TestResolveNeverWritesToAOneWaySource(t *testing.T) {
+	shareHoldsWhatNTFSCannot(t)
+	for _, tc := range []struct {
+		mode   config.Mode
+		choice Choice
+		taken  bool
+	}{
+		{config.ModePush, KeepLocal, true}, {config.ModePush, KeepRemote, false}, {config.ModePush, KeepBoth, false},
+		{config.ModePull, KeepLocal, false}, {config.ModePull, KeepRemote, true}, {config.ModePull, KeepBoth, false},
+	} {
+		t.Run(string(tc.mode)+" "+string(tc.choice), func(t *testing.T) {
+			h := newPhoneHarness(t, tc.mode, config.DeletionsMirror)
+			write(t, h.localDir, "README.md", "the phone's", t0)
+			write(t, h.remoteDir, "Readme.md", "lower", t0)
+			write(t, h.remoteDir, "README.md", "UPPER", t1)
+			held := heldAt(t, h, "README.md")
+			wantLocal, wantRemote := listing(t, h.localDir), listing(t, h.remoteDir)
+			if tc.taken && tc.mode == config.ModePush {
+				wantRemote = "README.md=the phone's Readme.md=lower"
+			} else if tc.taken {
+				wantLocal = "README.md=UPPER"
+			}
+
+			if err := Resolve(context.Background(), &h.opts, held, tc.choice); (err == nil) != tc.taken {
+				t.Errorf("Resolve = %v, want it taken: %v", err, tc.taken)
+			}
+			if got := listing(t, h.localDir); got != wantLocal {
+				t.Errorf("phone = %s, want %s", got, wantLocal)
+			}
+			if got := listing(t, h.remoteDir); got != wantRemote {
+				t.Errorf("share = %s, want %s", got, wantRemote)
+			}
+		})
+	}
+}
+
+// The name only the share has still finds the phone's file under the other
+// name: there are no two copies of it to choose between.
+func TestResolveRefusesANameOnOneSide(t *testing.T) {
+	shareHoldsWhatNTFSCannot(t)
+	for _, choice := range []Choice{KeepLocal, KeepRemote, KeepBoth} {
+		t.Run(string(choice), func(t *testing.T) {
+			h := newPhoneHarness(t, config.ModeSync, config.DeletionsAdditive)
+			write(t, h.localDir, "README.md", "the phone's", t0)
+			write(t, h.remoteDir, "Readme.md", "lower", t0)
+			write(t, h.remoteDir, "README.md", "UPPER", t1)
+			held := heldAt(t, h, "Readme.md")
+			wantLocal, wantRemote := listing(t, h.localDir), listing(t, h.remoteDir)
+			if err := Resolve(context.Background(), &h.opts, held, choice); err == nil {
+				t.Error("a name on one side was resolved")
+			}
+			if got := listing(t, h.localDir); got != wantLocal {
+				t.Errorf("phone = %s, want %s", got, wantLocal)
+			}
+			if got := listing(t, h.remoteDir); got != wantRemote {
+				t.Errorf("share = %s, want %s", got, wantRemote)
+			}
+		})
+	}
+}
+
 func TestCaseClashOnTheShareIsHeldOnThePhone(t *testing.T) {
 	shareHoldsWhatNTFSCannot(t)
 	h := newPhoneHarness(t, config.ModeSync, config.DeletionsMirror)

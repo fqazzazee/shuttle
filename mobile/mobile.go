@@ -716,7 +716,8 @@ func (m *Daemon) SetSetting(name, key, text string) error {
 
 // Resolve settles a conflict the named shuttle holds at path, as the user
 // chose: "keep-local", "keep-remote" or "keep-both". It waits for a run in
-// progress to finish its file, so the app calls it off the main thread.
+// progress to finish its file, so the app calls it off the main thread. If a
+// copy is no longer the one the status showed, it returns an error.
 func (m *Daemon) Resolve(name, path, choice string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()

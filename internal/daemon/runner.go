@@ -241,6 +241,19 @@ func (r *runner) status() Status {
 	return st
 }
 
+// heldConflict is the conflict the shuttle's status shows as held at path,
+// or nil.
+func (r *runner) heldConflict(path string) *engine.Issue {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.st.Conflicts {
+		if c.Path == path && c.Outcome == "held" {
+			return &c
+		}
+	}
+	return nil
+}
+
 // share is what the last probe found: ShareOnline, ShareOffline or "".
 func (r *runner) share() string {
 	r.mu.Lock()

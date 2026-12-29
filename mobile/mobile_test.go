@@ -790,6 +790,12 @@ func TestResolve(t *testing.T) {
 	if !strings.Contains(out, `"Outcome":"held"`) {
 		t.Fatalf("status = %s, want the conflict held", out)
 	}
+	if err := m.Resolve("s", "a.txt", "keep-whichever"); err == nil {
+		t.Error("a choice that is none taken")
+	}
+	if err := m.Resolve("s", "b.txt", "keep-local"); !errors.Is(err, daemon.ErrConflictChanged) {
+		t.Errorf("a path that is not held: %v", err)
+	}
 	if err := m.Resolve("s", "a.txt", "keep-local"); err != nil {
 		t.Fatal(err)
 	}
@@ -799,9 +805,6 @@ func TestResolve(t *testing.T) {
 			t.Fatalf("share's a.txt = %q", mustRead(t, filepath.Join(f.share, "a.txt")))
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	if err := m.Resolve("s", "a.txt", "keep-whichever"); err == nil {
-		t.Error("a choice that is none taken")
 	}
 }
 

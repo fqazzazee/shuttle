@@ -144,8 +144,14 @@ func containsKey(choices, k string) bool {
 // gone from the list, then asking the daemon. Asking the user first must
 // not mark it, so this is a step before the command.
 func (m *model) resolve(it *item, choice engine.Choice, done string) func() tea.Cmd {
-	key, name, path := it.key(), it.shuttle, it.conflict.Path
+	key, name, path, shown := it.key(), it.shuttle, it.conflict.Path, it.conflict
 	return func() tea.Cmd {
+		// The daemon refuses copies other than those in its status, which a
+		// run can have changed while the question was open.
+		if !m.stillHeld(key, shown) {
+			m.say("left as it is: "+present.Plain(path)+" changed, look at it again", true)
+			return nil
+		}
 		m.resolving[key] = true
 		m.say("resolving "+present.Plain(path)+"…", false)
 		return func() tea.Msg {
@@ -155,6 +161,21 @@ func (m *model) resolve(it *item, choice engine.Choice, done string) func() tea.
 			return resolvedMsg{key: key, text: done, err: err}
 		}
 	}
+}
+
+// stillHeld reports whether the conflict listed under key is still between
+// the two copies of shown.
+func (m *model) stillHeld(key string, shown *engine.Issue) bool {
+	return slices.ContainsFunc(m.items(), func(it item) bool {
+		return it.key() == key && it.conflict != nil && sameCopy(it.conflict.Local, shown.Local) && sameCopy(it.conflict.Remote, shown.Remote)
+	})
+}
+
+func sameCopy(a, b *fsys.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Kind == b.Kind && a.Size == b.Size && a.ModTime.Equal(b.ModTime)
 }
 
 type resolvedMsg struct {
