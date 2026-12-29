@@ -193,13 +193,28 @@ func Ignored(s *config.Settings) (*ignore.Matcher, error) {
 	return m, nil
 }
 
-// Preview scans both sides and returns the plan without carrying it out.
-func Preview(ctx context.Context, o *Options) ([]Action, error) {
-	ignored, err := Ignored(o.Settings)
+// ignoredBetween is Ignored for a run between o's two sides. Where one
+// ignores case, the sides may spell a path in two ways, and both match.
+func ignoredBetween(o *Options) (*ignore.Matcher, error) {
+	m, err := Ignored(o.Settings)
 	if err != nil {
 		return nil, err
 	}
-	local, remote, err := scanBoth(ctx, o.Local, o.Remote, ignored, o.Tracker)
+	if fo := foldingOf(o); fo.local || fo.remote {
+		if err := m.Fold(fo.key); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+// Preview scans both sides and returns the plan without carrying it out.
+func Preview(ctx context.Context, o *Options) ([]Action, error) {
+	ignored, err := ignoredBetween(o)
+	if err != nil {
+		return nil, err
+	}
+	local, remote, err := scanBoth(ctx, o, ignored)
 	if err != nil {
 		return nil, err
 	}
@@ -220,11 +235,11 @@ func Preview(ctx context.Context, o *Options) ([]Action, error) {
 // with single paths are reported in the Result and the run carries on.
 func Run(ctx context.Context, o *Options) (*Result, error) {
 	res := &Result{}
-	ignored, err := Ignored(o.Settings)
+	ignored, err := ignoredBetween(o)
 	if err != nil {
 		return res, err
 	}
-	local, remote, err := scanBoth(ctx, o.Local, o.Remote, ignored, o.Tracker)
+	local, remote, err := scanBoth(ctx, o, ignored)
 	if err != nil {
 		return res, err
 	}

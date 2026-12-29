@@ -302,7 +302,9 @@ what neither sets takes the default.
 - **`ignore`:** a shuttle's list replaces its profile's; `ignore_add` adds to it. In a settings
   form, lists are typed with commas between: `*.tmp, node_modules/`. A pattern with a comma in it
   goes in double quotes: `"Report, final.pdf", *.tmp`. So does one that starts with a quote, and
-  each quote inside is then typed twice. `none` is an empty list.
+  each quote inside is then typed twice. `none` is an empty list. Against an SMB share, on
+  Android and on Windows, where `RAW` and `raw` are one name, patterns, `include` and `exclude`
+  match whatever the case, and what is ignored on one side is left alone on both.
 
 Only a shuttle has `profile`, `local`, `remote`, `enabled` (default `true`), `ignore_add`, and
 `include` or `exclude`: exact paths inside its folder, to sync only those or all but those.

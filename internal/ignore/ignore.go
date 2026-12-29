@@ -14,6 +14,7 @@
 // scanner never descends into it.
 //
 // A Matcher can also leave out what a shuttle does not select: see Select.
+// Between folders that spell one path in two ways, it matches both: see Fold.
 //
 // This package must stay free of desktop-specific imports; see the
 // portability rule in SPEC.md.
@@ -34,34 +35,105 @@ type rule struct {
 
 // Matcher decides which paths are ignored. The zero value ignores nothing.
 type Matcher struct {
-	rules   []rule
-	include []string
-	exclude []string
+	patterns []string
+	rules    []rule
+	include  []string
+	exclude  []string
+
+	key    func(string) string // nil: names differing in case are different names
+	folded []rule              // rules, to match a path's key
 }
 
 // Compile builds a Matcher from patterns, in order.
 func Compile(patterns []string) (*Matcher, error) {
-	m := &Matcher{}
+	rules, err := compileAll(patterns)
+	if err != nil {
+		return nil, err
+	}
+	return &Matcher{patterns: patterns, rules: rules}, nil
+}
+
+func compileAll(patterns []string) ([]rule, error) {
+	var rules []rule
 	for _, p := range patterns {
 		r, ok, err := compile(p)
 		if err != nil {
 			return nil, fmt.Errorf("ignore pattern %q: %w", p, err)
 		}
 		if ok {
-			m.rules = append(m.rules, r)
+			rules = append(rules, r)
 		}
 	}
-	return m, nil
+	return rules, nil
+}
+
+// Fold makes the Matcher ignore case, for folders where names with the same
+// key are one file. What it selects is then a matter of a path's key alone,
+// and a pattern matches a path by its key as well as by its own spelling:
+// "!keep.txt" and "[!a-z]*" can let go of a key while they ignore one of its
+// spellings. Call it after Select.
+func (m *Matcher) Fold(key func(string) string) error {
+	globs := make([]string, len(m.patterns))
+	for i, p := range m.patterns {
+		globs[i] = foldGlob(p, key)
+	}
+	folded, err := compileAll(globs)
+	if err != nil {
+		return err
+	}
+	for i := range folded {
+		// For the character classes, which foldGlob leaves as they are.
+		if folded[i].re, err = regexp.Compile("(?i)" + folded[i].re.String()); err != nil {
+			return err
+		}
+	}
+	foldAll := func(paths []string) []string {
+		out := make([]string, len(paths))
+		for i, p := range paths {
+			out[i] = key(p)
+		}
+		return out
+	}
+	m.key, m.folded = key, folded
+	m.include, m.exclude = foldAll(m.include), foldAll(m.exclude)
+	return nil
+}
+
+// foldGlob applies key to all of the pattern p but its character classes:
+// the ends of a range folded one by one may not make a range.
+func foldGlob(p string, key func(string) string) string {
+	var b strings.Builder
+	from := 0
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\\':
+			i++
+		case '[':
+			end := classEnd(p, i)
+			if end < 0 {
+				continue // in a comment: compile refuses it anywhere else
+			}
+			b.WriteString(key(p[from:i]) + p[i:end+1])
+			i, from = end, end+1
+		}
+	}
+	b.WriteString(key(p[from:]))
+	return b.String()
 }
 
 // Match reports whether the slash-separated path p is ignored. isDir says
 // whether p is a folder.
 func (m *Matcher) Match(p string, isDir bool) bool {
-	if m.unselected(p, isDir) {
-		return true
+	if m.key == nil {
+		return m.unselected(p, isDir) || matchRules(m.rules, p, isDir)
 	}
+	k := m.key(p)
+	return m.unselected(k, isDir) || matchRules(m.folded, k, isDir) || matchRules(m.rules, p, isDir)
+}
+
+func matchRules(rules []rule, p string, isDir bool) bool {
 	ignored := false
-	for _, r := range m.rules {
+	for _, r := range rules {
 		if r.dirOnly && !isDir {
 			continue
 		}
