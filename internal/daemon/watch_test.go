@@ -95,11 +95,15 @@ func TestLocalChangesSettleWhateverTheWallClock(t *testing.T) {
 	f.start()
 	f.settled("s")
 	quiet()
+	before := f.runCount()
 	write(t, f.local, "a.txt", "then edited here")
-	f.waitFor("s", "the edit to be pushed", func(Status) bool {
-		got, err := os.ReadFile(filepath.Join(f.mount, "a.txt"))
-		return err == nil && string(got) == "then edited here"
+	// Not by reading the file meanwhile: Windows does not replace an open one.
+	f.waitFor("s", "the edit's run to end", func(st Status) bool {
+		return f.runCount() > before && st.State != StateRunning && !st.Pending
 	})
+	if got, err := os.ReadFile(filepath.Join(f.mount, "a.txt")); err != nil || string(got) != "then edited here" {
+		t.Errorf("the share has %q, %v; want the edit", got, err)
+	}
 }
 
 func TestABurstOfChangesIsOneRun(t *testing.T) {
