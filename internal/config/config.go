@@ -186,7 +186,8 @@ type Share struct {
 
 // Server is where an smb or nfs3 share's server listens, as host:port. It is
 // one text however the config spells it: the host in lower case, and the
-// protocol's port when none is set.
+// protocol's port when none is set. An nfs3 share without a port asks the
+// server for it, and one that answers with another port is not known here.
 func (s *Share) Server() string {
 	port := 445
 	if s.Type == ShareNFS3 {
