@@ -163,14 +163,16 @@ type resolvedMsg struct {
 	err  error
 }
 
-// ask puts a question to the user: y runs then, n or esc drops it.
+// ask puts a question to the user: y runs then, n or esc drops it. Enter
+// answers nothing: held or doubled in the step before, it would say yes to a
+// question not read yet.
 func (m *model) ask(question string, then func() tea.Cmd) {
 	m.question, m.then = question, then
 }
 
 func (m *model) answer(k string) tea.Cmd {
 	switch k {
-	case "y", "enter":
+	case "y":
 		then := m.then
 		m.question, m.then = "", nil
 		return then()

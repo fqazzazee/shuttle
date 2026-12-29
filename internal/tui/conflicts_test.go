@@ -4,9 +4,13 @@ package tui
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/fqazzazee/shuttle/internal/daemon"
 	"github.com/fqazzazee/shuttle/internal/engine"
@@ -157,6 +161,120 @@ func TestResolving(t *testing.T) {
 	press(t, m, "g", "a", "y")
 	if got := f.took(); len(got) != 3 || got[2] != "allow docs 12" {
 		t.Errorf("calls = %q", got)
+	}
+}
+
+// Only y says yes. The wizard moves on with Enter at every step, so a held
+// or doubled Enter must not answer the question at its end, or any other.
+func TestEnterAnswersNothing(t *testing.T) {
+	conflictsTab := func(t *testing.T, keys ...string) *model {
+		m := start(t, conflicted(), 160, 16)
+		press(t, m, append([]string{"2"}, keys...)...)
+		return m
+	}
+	// A new shuttle, or docs without a name, with its folders typed in the
+	// wizard, then Enter up to the question.
+	wizard := func(t *testing.T, name, remote, local string) *model {
+		m := newWizardSetup(t, nil).m
+		if name == "" {
+			press(t, m, "e")
+		} else {
+			press(t, m, "n")
+			typeIn(t, m, name)
+		}
+		key(t, m, tea.KeyEnter)
+		for _, path := range []string{remote, local} {
+			press(t, m, "t")
+			for range 300 { // the whole path, however long the temp folder's
+				key(t, m, tea.KeyBackspace)
+			}
+			typeIn(t, m, path)
+			key(t, m, tea.KeyEnter)
+		}
+		key(t, m, tea.KeyEnter) // the profile
+		toRow(t, m, "mode")
+		key(t, m, tea.KeyRight) // push
+		for range len(m.wizard.settings.rows) {
+			if m.question == "" {
+				key(t, m, tea.KeyEnter)
+			}
+		}
+		return m
+	}
+
+	for _, tt := range []struct {
+		name string
+		ask  func(*testing.T) *model
+		asks []string // each after a yes to the one before
+	}{
+		{"delete a shuttle", func(t *testing.T) *model {
+			m := newWizardSetup(t, nil).m
+			press(t, m, "x")
+			return m
+		}, []string{"Delete the shuttle docs"}},
+		{"delete a share", func(t *testing.T) *model {
+			unixPaths(t)
+			m, _, _ := sharesTab(t, sharesConfig)
+			press(t, m, "down", "x")
+			return m
+		}, []string{"Delete the share usb"}},
+		{"delete a profile", func(t *testing.T) *model {
+			unixPaths(t)
+			m := profilesTab(t, profilesConfig, 20)
+			press(t, m, "down", "x")
+			return m
+		}, []string{"Delete the profile spare"}},
+		{"allow held deletions", func(t *testing.T) *model { return conflictsTab(t, "a") },
+			[]string{"Let docs delete the 12 files"}},
+		{"replace the share's copy", func(t *testing.T) *model { return conflictsTab(t, "down", "l") },
+			[]string{"replace the share's?"}},
+		{"replace this computer's copy", func(t *testing.T) *model { return conflictsTab(t, "down", "r") },
+			[]string{"replace this computer's?"}},
+		{"create a folder", func(t *testing.T) *model { return wizard(t, "x", "/music", "~/Gone") },
+			[]string{"Create it?"}},
+		{"move a shuttle", func(t *testing.T) *model { return wizard(t, "", "/music", "~/Papers") },
+			[]string{"docs now syncs other folders"}},
+		{"create a folder and move a shuttle to it", func(t *testing.T) *model { return wizard(t, "", "/music", "~/Gone") },
+			[]string{"Create it?", "docs now syncs other folders"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := tt.ask(t)
+			// What a yes can change: the config file, the folders here and
+			// what the daemon is told.
+			state := func() string {
+				doc, err := os.ReadFile(m.o.Config)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				home, err := os.ReadDir(m.o.Home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fmt.Sprintf("%s\n%v\n%q", doc, home, m.c.(*fake).took())
+			}
+			for _, want := range tt.asks {
+				asked, before := m.question, state()
+				if !strings.Contains(asked, want) {
+					t.Fatalf("asked %q, want %q", asked, want)
+				}
+				for i := range 3 {
+					key(t, m, tea.KeyEnter)
+					if m.question != asked {
+						t.Fatalf("after Enter %d the question is %q, want %q still", i+1, m.question, asked)
+					}
+					if got := state(); got != before {
+						t.Fatalf("Enter %d ran something:\n%s\nbefore:\n%s", i+1, got, before)
+					}
+				}
+				press(t, m, "y")
+				if state() == before {
+					t.Fatalf("y did nothing after %q", asked)
+				}
+			}
+			if m.question != "" {
+				t.Errorf("still asks %q", m.question)
+			}
+		})
 	}
 }
 
