@@ -460,3 +460,10 @@ func pairOf(cfg *config.Config, s *config.Shuttle) string {
 	}
 	return s.Local + "\n" + server + "\n" + s.Remote
 }
+
+// SamePair reports whether a shuttle syncs the same two folders in both
+// configs, as the daemon tells them apart: if not, its next run is a first
+// run. An editor asks it before saving, so the two cannot disagree.
+func SamePair(oldCfg *config.Config, old *config.Shuttle, newCfg *config.Config, s *config.Shuttle) bool {
+	return pairOf(oldCfg, old) == pairOf(newCfg, s)
+}

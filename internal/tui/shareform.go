@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/fqazzazee/shuttle/internal/config"
+	"github.com/fqazzazee/shuttle/internal/daemon"
 	"github.com/fqazzazee/shuttle/internal/present"
 	"github.com/fqazzazee/shuttle/internal/secrets"
 	"github.com/fqazzazee/shuttle/internal/shares"
@@ -247,8 +248,8 @@ func id(fl field, s string) (*uint32, error) {
 	return &v, nil
 }
 
-// saveForm checks the share against the whole config, stores its password,
-// then writes it to the config file.
+// saveForm checks the share against the whole config, asks if its shuttles
+// would move, stores its password, then writes it to the config file.
 func (m *model) saveForm() tea.Cmd {
 	f := m.form
 	sh, err := f.share()
@@ -257,41 +258,90 @@ func (m *model) saveForm() tea.Cmd {
 			err = fmt.Errorf("there is a share named %s already", sh.Name)
 		}
 	}
+	var cfg *config.Config
 	if err == nil {
-		err = checkShare(m.cfgData, m.o.Home, &sh)
+		cfg, err = checkShare(m.cfgData, m.o.Home, &sh)
 	}
 	if err != nil {
 		f.result, f.failed = err.Error(), true
 		return nil
 	}
-	f.busy, f.result = "saving "+sh.Name+"…", ""
 	password, old := f.inputs["password"].Value(), f.editing
+	// The config as it is now, not as it is after a question: the answer is
+	// for the shuttles the question named.
 	path, home, before, store := m.o.Config, m.o.Home, m.cfgData, m.o.Store
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(m.ctx, keyringTimeout)
-		defer cancel()
-		// The password first: a config pointing at a share with no password
-		// would fail its next run; a password no share uses harms nothing.
-		note, err := storePassword(ctx, store, old, &sh, password)
-		if err != nil {
-			return savedMsg{err: err, form: true}
+	save := func() tea.Cmd {
+		f.busy = "saving " + sh.Name + "…"
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(m.ctx, keyringTimeout)
+			defer cancel()
+			// The password first: a config pointing at a share with no password
+			// would fail its next run; a password no share uses harms nothing.
+			note, err := storePassword(ctx, store, old, &sh, password)
+			if err != nil {
+				return savedMsg{err: err, form: true}
+			}
+			err = editConfig(path, home, before, func(d *config.Doc) error { return d.SetShare(&sh) })
+			return savedMsg{text: "saved the share " + sh.Name + note, err: err, form: true, share: sh.Name}
 		}
-		err = editConfig(path, home, before, func(d *config.Doc) error { return d.SetShare(&sh) })
-		return savedMsg{text: "saved the share " + sh.Name + note, err: err, form: true, share: sh.Name}
 	}
+	f.result = ""
+	if old != nil {
+		was := *old
+		if m.cfg != nil { // nil when the edit mends a config broken meanwhile
+			if now, ok := m.cfg.Shares[sh.Name]; ok {
+				was = now
+			}
+		}
+		if effects := movedByShare(&was, cfg); len(effects) > 0 {
+			m.ask("The share "+sh.Name+" may now lead to other files: what uses it starts afresh, like a first run.\n"+
+				strings.Join(effects, "\n")+"\nSave?", save)
+			return nil
+		}
+	}
+	return save()
 }
 
-// checkShare checks that the config, with sh in it, loads.
-func checkShare(before []byte, home string, sh *config.Share) error {
+// movedByShare says what the first run of each shuttle does that syncs other
+// folders in cfg than while its share was as was, what deletes first.
+// Shuttles that do the same share a line: the question has to fit the screen.
+func movedByShare(was *config.Share, cfg *config.Config) []string {
+	oldCfg := &config.Config{Shares: map[string]config.Share{was.Name: *was}}
+	names := map[string][]string{}
+	var deleting, others []string
+	for i := range cfg.Shuttles {
+		s := &cfg.Shuttles[i]
+		if s.Share != was.Name || daemon.SamePair(oldCfg, s, cfg, s) {
+			continue
+		}
+		set := &s.Settings
+		effect := movedEffect(string(set.Mode), string(set.Deletions))
+		if names[effect] == nil {
+			if set.Mode != config.ModeSync && set.Deletions == config.DeletionsMirror {
+				deleting = append(deleting, effect)
+			} else {
+				others = append(others, effect)
+			}
+		}
+		names[effect] = append(names[effect], s.Name)
+	}
+	lines := slices.Concat(deleting, others)
+	for i, effect := range lines {
+		lines[i] = strings.Join(names[effect], ", ") + ": " + effect
+	}
+	return lines
+}
+
+// checkShare checks that the config, with sh in it, loads, and returns it.
+func checkShare(before []byte, home string, sh *config.Share) (*config.Config, error) {
 	d, err := config.ParseDoc(before)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := d.SetShare(sh); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = config.Parse(d.Bytes(), home)
-	return err
+	return config.Parse(d.Bytes(), home)
 }
 
 // storePassword is shares.StorePassword, with a note for the user when the

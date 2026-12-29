@@ -260,10 +260,10 @@ The service follows the config file: save a change and it applies within a secon
 restart. Shuttles you didn't touch carry on; a changed one finishes the file it is copying,
 then continues with the new settings. If an edit has a mistake, the service keeps the previous
 settings, and says what is wrong in `shuttle status`, a notification and the journal. If you
-point a shuttle at other folders, it starts afresh, like a first run. For a two-way shuttle
-nothing is deleted, and files that differ become conflicts. A push or pull makes the new
-destination follow its source: files that differ are replaced, and with `deletions = "mirror"`
-what the source lacks is deleted there. See
+point a shuttle at other folders, or change the server, folder or user of the share it uses, it
+starts afresh, like a first run. For a two-way shuttle nothing is deleted, and files that differ
+become conflicts. A push or pull makes the new destination follow its source: files that differ
+are replaced, and with `deletions = "mirror"` what the source lacks is deleted there. See
 [What a run can replace or delete](#what-a-run-can-replace-or-delete).
 
 A broken config at startup stops the service with a message in `journalctl --user -u shuttle`, rather
@@ -312,8 +312,8 @@ for NFSv3; and `path` for a mounted folder.
 
 ### What a run can replace or delete
 
-On its first run, or after it is pointed at other folders, a shuttle has no history to compare
-with:
+On its first run, or after it or its share is pointed at other folders, a shuttle has no history
+to compare with:
 
 - A **sync** joins the two sides and deletes nothing. What is on one side only is copied to the
   other, and files that differ are conflicts, settled by `conflicts`.
@@ -400,8 +400,9 @@ copy (`l`), the share's (`r`) or both (`b`), and let deletions the guard held ba
 (`a`). The Activity tab shows what the shuttles did lately, newest first, as it happens; `f`
 shows one shuttle at a time. The Shares tab adds (`n`), edits (`e`), tests (`t`) and deletes
 (`x`) shares, works with the daemon stopped, and keeps passwords in the keyring, never in the
-config file. Its FREE column shows how much room each share has (as of its last test or run) and,
-under the table, this computer's. The Profiles tab adds (`n`), edits (`e`), copies (`c`) and deletes (`x`) profiles: a
+config file. An edit that takes a share's shuttles to other files asks first, saying what each
+can replace or delete there. Its FREE column shows how much room each share has (as of its last
+test or run) and, under the table, this computer's. The Profiles tab adds (`n`), edits (`e`), copies (`c`) and deletes (`x`) profiles: a
 setting left empty is not written, and its default applies. `?` lists the keys.
 
 <picture>
