@@ -6,6 +6,7 @@ package bus
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -51,20 +52,27 @@ func fromSide(path string, s side) *fsys.FileInfo {
 	return &fsys.FileInfo{Name: path, Kind: kind, Size: s64(s.Size), ModTime: time.Unix(s.ModTime, 0)}
 }
 
+// valid makes s safe to send: D-Bus strings are UTF-8, and one that is not
+// fails its whole message, every shuttle's status with it. File names and
+// servers' error texts can hold any bytes; the bad ones are shown as U+FFFD.
+func valid(s string) string {
+	return strings.ToValidUTF8(s, "\uFFFD")
+}
+
 // encode turns a status into the a{sv} the bus carries. Keys are stable:
 // the GNOME extension reads them by name.
 func encode(st *daemon.Status) map[string]dbus.Variant {
 	issues := func(in []engine.Issue) []issue {
 		out := make([]issue, 0, len(in))
 		for _, i := range in {
-			out = append(out, issue{i.Path, i.Reason, i.Outcome})
+			out = append(out, issue{valid(i.Path), valid(i.Reason), valid(i.Outcome)})
 		}
 		return out
 	}
 	conflicts := func(in []engine.Issue) []conflict {
 		out := make([]conflict, 0, len(in))
 		for _, c := range in {
-			out = append(out, conflict{c.Path, c.Reason, c.Outcome, toSide(c.Local), toSide(c.Remote)})
+			out = append(out, conflict{valid(c.Path), valid(c.Reason), valid(c.Outcome), toSide(c.Local), toSide(c.Remote)})
 		}
 		return out
 	}
@@ -81,8 +89,8 @@ func encode(st *daemon.Status) map[string]dbus.Variant {
 		"Metered":       dbus.MakeVariant(st.Metered),
 		"Pending":       dbus.MakeVariant(st.Pending),
 		"Share":         dbus.MakeVariant(st.Share),
-		"Note":          dbus.MakeVariant(st.Note),
-		"Error":         dbus.MakeVariant(st.Error),
+		"Note":          dbus.MakeVariant(valid(st.Note)),
+		"Error":         dbus.MakeVariant(valid(st.Error)),
 		"LastRun":       dbus.MakeVariant(unix(st.LastRun)),
 		"LastOK":        dbus.MakeVariant(unix(st.LastOK)),
 		"NextRun":       dbus.MakeVariant(unix(st.NextRun)),
@@ -103,7 +111,7 @@ func encode(st *daemon.Status) map[string]dbus.Variant {
 		"Total":      dbus.MakeVariant(u32(st.Progress.Total)),
 		"Bytes":      dbus.MakeVariant(u64(st.Progress.Bytes)),
 		"TotalBytes": dbus.MakeVariant(u64(st.Progress.TotalBytes)),
-		"Path":       dbus.MakeVariant(st.Progress.Path),
+		"Path":       dbus.MakeVariant(valid(st.Progress.Path)),
 		"RateUp":     dbus.MakeVariant(u64(st.Progress.RateUp)),
 		"RateDown":   dbus.MakeVariant(u64(st.Progress.RateDown)),
 	}

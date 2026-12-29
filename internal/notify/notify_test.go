@@ -119,6 +119,20 @@ func TestBodyIsEscapedForMarkup(t *testing.T) {
 	}
 }
 
+// D-Bus carries only valid UTF-8, and file names need not be: the user still
+// hears about the file.
+func TestNameThatIsNotUTF8(t *testing.T) {
+	n, connect, _ := running(t)
+	srv, err := notifytest.Serve(connect(), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Send(&daemon.Event{Kind: daemon.EventError, Shuttle: "docs", Error: "caf\xe9.txt: invalid path"})
+	if got := waitNotes(t, srv, 1)[0].Body; got != "caf\ufffd.txt: invalid path" {
+		t.Errorf("body = %q", got)
+	}
+}
+
 // Without a notification server the daemon carries on, says so once, and
 // notifies again once a server appears.
 func TestNoServer(t *testing.T) {

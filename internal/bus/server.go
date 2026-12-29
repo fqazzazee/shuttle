@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
@@ -41,17 +42,19 @@ var ErrNameTaken = errors.New("another shuttle daemon owns " + Name + " on the s
 type server struct {
 	conn  *dbus.Conn
 	d     *daemon.Daemon
+	log   *slog.Logger
 	props *prop.Properties
 
-	mu   sync.Mutex
-	held map[string]map[string]bool // shuttle -> held conflict paths already announced
+	mu      sync.Mutex
+	held    map[string]map[string]bool // shuttle -> held conflict paths already announced
+	emitErr string                     // the last failure to emit that was logged
 }
 
 // Serve exports the daemon on conn and claims the well-known name, then
 // keeps the properties and signals current until ctx is done. Call it once
-// the daemon is Ready.
-func Serve(ctx context.Context, conn *dbus.Conn, d *daemon.Daemon) error {
-	s := &server{conn: conn, d: d, held: map[string]map[string]bool{}}
+// the daemon is Ready. Signals that cannot be sent are logged to log.
+func Serve(ctx context.Context, conn *dbus.Conn, d *daemon.Daemon, log *slog.Logger) error {
+	s := &server{conn: conn, d: d, log: log, held: map[string]map[string]bool{}}
 	if err := conn.Export(s, Path, Interface); err != nil {
 		return err
 	}
@@ -122,23 +125,39 @@ func (s *server) changed(st *daemon.Status) {
 	up, down := s.d.Rates()
 	s.setProp("RateUp", u64(up))
 	s.setProp("RateDown", u64(down))
-	_ = s.conn.Emit(Path, Interface+".ShuttleChanged", st.Name, encode(st))
+	s.emit("ShuttleChanged", st.Name, encode(st))
 	for _, c := range s.newlyHeld(st) {
-		_ = s.conn.Emit(Path, Interface+".ConflictRaised", st.Name, c.Path, c.Reason)
+		s.emit("ConflictRaised", st.Name, valid(c.Path), valid(c.Reason))
 	}
 }
 
 // reloaded is the daemon's reload listener: it updates the properties,
 // then emits ShuttleRemoved (see changed).
 func (s *server) reloaded(r *daemon.Reloaded) {
-	defer func() { _ = s.conn.Emit(Path, Interface+".ConfigReloaded") }() // last: the settings are those on disk now
+	defer s.emit("ConfigReloaded") // last: the settings are those on disk now
 	s.setProp("ConfigError", r.ConfigError)
 	s.setProp("State", string(s.d.State()))
 	for _, name := range r.Removed {
 		s.mu.Lock()
 		delete(s.held, name)
 		s.mu.Unlock()
-		_ = s.conn.Emit(Path, Interface+".ShuttleRemoved", name)
+		s.emit("ShuttleRemoved", name)
+	}
+}
+
+// emit sends one of the interface's signals. A failure is logged, and the
+// same one again is not: progress signals come several times a second, and
+// once the bus connection is closed every one of them fails.
+func (s *server) emit(signal string, args ...any) {
+	err := s.conn.Emit(Path, Interface+"."+signal, args...)
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if msg := err.Error(); msg != s.emitErr {
+		s.emitErr = msg
+		s.log.Warn("cannot send a D-Bus signal; syncing goes on without it", "signal", signal, "err", err)
 	}
 }
 
@@ -183,17 +202,19 @@ func (s *server) newlyHeld(st *daemon.Status) []engine.Issue {
 
 // busErr maps daemon errors to named D-Bus errors.
 func busErr(err error) *dbus.Error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case errors.Is(err, daemon.ErrUnknownShuttle):
-		return dbus.NewError(errUnknownShuttle, []any{err.Error()})
-	case errors.Is(err, daemon.ErrDisabled):
-		return dbus.NewError(errDisabled, []any{err.Error()})
-	case errors.Is(err, daemon.ErrConfig):
-		return dbus.NewError(errConfig, []any{err.Error()})
 	}
-	return dbus.NewError(errFailed, []any{err.Error()})
+	text := []any{valid(err.Error())}
+	switch {
+	case errors.Is(err, daemon.ErrUnknownShuttle):
+		return dbus.NewError(errUnknownShuttle, text)
+	case errors.Is(err, daemon.ErrDisabled):
+		return dbus.NewError(errDisabled, text)
+	case errors.Is(err, daemon.ErrConfig):
+		return dbus.NewError(errConfig, text)
+	}
+	return dbus.NewError(errFailed, text)
 }
 
 // The bus API. Each method is exported over D-Bus with the same name.
