@@ -82,6 +82,14 @@ type PermCreator interface {
 	CreateLike(ctx context.Context, name, like string) (io.WriteCloser, error)
 }
 
+// DirSyncer is implemented by file systems that may still lose a finished
+// Rename or MkdirAll in a power cut. SMB and NFS leave that to the server.
+type DirSyncer interface {
+	// SyncDir flushes the names in directory name to disk: what was created
+	// in it, or renamed into or out of it. It is not recursive.
+	SyncDir(ctx context.Context, name string) error
+}
+
 // CaseInsensitive is implemented by file systems that may treat names
 // differing only in case as the same file. FoldKey says which: two names
 // with the same key are one file there.

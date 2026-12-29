@@ -227,6 +227,14 @@ func (l *Local) MkdirAll(ctx context.Context, name string) error {
 	return l.root.MkdirAll(name, 0o777)
 }
 
+// SyncDir does nothing where the OS or the file system cannot flush a folder.
+func (l *Local) SyncDir(ctx context.Context, name string) error {
+	if err := begin(ctx, "syncdir", name); err != nil {
+		return err
+	}
+	return syncDir(l.root, name)
+}
+
 func (l *Local) Chtimes(ctx context.Context, name string, mtime time.Time) error {
 	if err := begin(ctx, "chtimes", name); err != nil {
 		return err

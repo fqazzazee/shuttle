@@ -66,7 +66,8 @@ func WriteFileChecked(ctx context.Context, fsys FS, name string, r io.Reader, mt
 	// The engine commits a durable state record after this returns. Were the
 	// data still in the page cache, a power loss would leave a short file that
 	// the next run reads as an edit and copies over the good one. NFS has no
-	// Sync: its Close commits.
+	// Sync: its Close commits. The rename below is the caller's to flush, once
+	// for all the files in a folder: see DirSyncer.
 	if s, ok := w.(interface{ Sync() error }); ok && err == nil {
 		err = s.Sync()
 	}

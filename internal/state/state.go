@@ -6,8 +6,9 @@
 // sides" apart from "changed on one".
 //
 // Crash safety rests on one rule the engine must follow: a record is written
-// only after the file operation it describes has completed. A record may
-// therefore be missing (a crash lost it), but never ahead of the files. A
+// only after the file operation it describes has completed and, since records
+// are fsynced, would survive a power cut too. A record may therefore be
+// missing (a crash lost it), but never ahead of the files. A
 // missing record looks like a file present on both sides with no history,
 // which the engine resolves by comparing the two copies, never by deleting.
 // So records can be committed in batches rather than one fsync per file.
