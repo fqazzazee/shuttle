@@ -303,6 +303,99 @@ func TestShuttleFolders(t *testing.T) {
 	}
 }
 
+// A folder here that is missing: offered to be created only when it is new to
+// the shuttle. One the shuttle syncs already is often on an unmounted drive,
+// and an empty stand-in would delete the share's files.
+func TestMissingLocalFolder(t *testing.T) {
+	const create, moved = "Create it?", "docs now syncs other folders"
+	for _, tt := range []struct {
+		name          string
+		edit          bool
+		remote, local string // typed in their steps; "" keeps the folder
+		asks          string
+		creates       bool // after a yes
+	}{
+		{"edit, the same folders", true, "", "", "", false},
+		{"edit, another folder on the share", true, "/music", "", moved, false},
+		{"edit, another folder here", true, "", "~/Gone", create, true},
+		{"new", false, "/music", "~/Gone", create, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWizardSetup(t, nil)
+			m := w.m
+			missing := filepath.Join(w.home, "Documents")
+			if err := os.Remove(missing); err != nil {
+				t.Fatal(err)
+			}
+			if tt.local != "" {
+				missing = filepath.Join(w.home, "Gone")
+			}
+			exists := func() bool {
+				_, err := os.Stat(missing)
+				return err == nil
+			}
+			folder := func(path string) {
+				if path != "" {
+					press(t, m, "t")
+					for range 300 { // the whole path, however long the temp folder's
+						key(t, m, tea.KeyBackspace)
+					}
+					typeIn(t, m, path)
+				}
+				key(t, m, tea.KeyEnter)
+			}
+			name := "docs"
+			if tt.edit {
+				press(t, m, "e")
+			} else {
+				name = "x"
+				press(t, m, "n")
+				typeIn(t, m, name)
+			}
+			key(t, m, tea.KeyEnter)
+			folder(tt.remote)
+			folder(tt.local)
+			key(t, m, tea.KeyEnter) // the profile
+			toRow(t, m, "mode")
+			key(t, m, tea.KeyRight) // push
+			before := configFile(t, m)
+			ctrl(t, m, 's')
+
+			if exists() {
+				t.Fatal("created without asking")
+			}
+			if tt.asks == "" && m.question != "" || !strings.Contains(m.question, tt.asks) {
+				t.Fatalf("asked %q, want %q", m.question, tt.asks)
+			}
+			if tt.asks != "" {
+				if configFile(t, m) != before {
+					t.Error("saved before the answer")
+				}
+				press(t, m, "y")
+			}
+			if m.question != "" && tt.asks == create { // the folder is new to it too
+				press(t, m, "y")
+			}
+			if m.wizard != nil {
+				t.Fatalf("still open: %s", m.wizard.result)
+			}
+			if got := configFile(t, m); !strings.Contains(got, `mode = "push"`) {
+				t.Errorf("not saved:\n%s", got)
+			}
+			if exists() != tt.creates {
+				t.Errorf("the folder is there: %v, want %v", exists(), tt.creates)
+			}
+			want := "saved the shuttle " + name
+			if !tt.creates {
+				want += ", but its local folder is not there now (is the drive mounted?): " + missing
+			}
+			if m.message != want {
+				t.Errorf("the message = %q, want %q", m.message, want)
+			}
+		})
+	}
+}
+
 func TestWizardRefuses(t *testing.T) {
 	w := newWizardSetup(t, nil)
 	m := w.m
