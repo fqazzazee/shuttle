@@ -115,6 +115,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         openTab(intent)
+        // Turning the phone makes the activity again: on the tab it showed, with what that tab was asking.
+        Tab.of(savedInstanceState?.getString(TAB))?.let { tab = it }
         firstRunSeen = prefs.getBoolean(FIRST_RUN_SEEN, false)
         wallpaperColors = prefs.getBoolean(WALLPAPER_COLORS, false)
         pausedAll = pauses.all
@@ -243,6 +245,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openTab(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(TAB, tab.name)
     }
 
     private fun openTab(intent: Intent?) {
@@ -771,6 +778,7 @@ class MainActivity : ComponentActivity() {
         // A config file is a few kilobytes; a backup is never near this.
         const val MAX_BACKUP = 1 shl 20
         const val SCREEN = "screen"
+        const val TAB = "tab"
         const val LAST_EXIT_SEEN = "last_exit_seen"
 
         /** How many of the newest entries the Activity tab reads, as the TUI's. */

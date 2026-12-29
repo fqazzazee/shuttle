@@ -134,9 +134,17 @@
     </plurals>
     <string name="held_deletions_why">More files would be deleted at once than the deletion guard allows, so none were. Check that both folders are there before allowing them.</string>
     <string name="held_deletions_allow">Allow them</string>
+    <plurals name="held_deletions_ask">
+        <item quantity="one">Let %1$s delete the %2$d file its deletion guard held back?</item>
+        <item quantity="other">Let %1$s delete the %2$d files its deletion guard held back?</item>
+    </plurals>
     <string name="keep_local">Keep the phone\'s</string>
     <string name="keep_remote">Keep the share\'s</string>
     <string name="keep_both">Keep both</string>
+    <string name="keep_local_ask">%1$s: keep the phone\'s copy of %2$s and replace the share\'s?</string>
+    <string name="keep_remote_ask">%1$s: keep the share\'s copy of %2$s and replace the phone\'s?</string>
+    <string name="keep_local_replace">Replace the share\'s</string>
+    <string name="keep_remote_replace">Replace the phone\'s</string>
     <string name="conflict_phone">On the phone</string>
     <string name="conflict_share">On the share</string>
     <string name="conflict_none_here">none</string>
