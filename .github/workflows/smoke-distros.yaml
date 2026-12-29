@@ -49,7 +49,7 @@ jobs:
         run: ${{ matrix.bootstrap }}
 
       # checkout needs git present, which is why bootstrap runs first.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The checkout is owned by a different uid than the container's root, and
       # go build's VCS stamping refuses to read a repo git calls "dubious".
